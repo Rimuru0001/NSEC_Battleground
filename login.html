@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08090b">
+  <title>Sign in · NSEC Battleground</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/login.css">
+  <script type="module" src="/js/login.js"></script>
+</head>
+<body class="sign-in-page">
+  <header class="header">
+    <div class="shell header-inner">
+      <a class="brand" href="/login">
+        <span class="brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg></span>
+        NSEC Battleground
+      </a>
+    </div>
+  </header>
+  <main class="shell sign-in-shell">
+    <section class="sign-in-card" aria-labelledby="sign-in-heading">
+      <div class="sign-in-content">
+        <h1 id="sign-in-heading">Sign in</h1>
+        <p id="sign-in-description">Use your Google account to enter the arena, join contests, and access your submissions.</p>
+        <a id="google-link" class="button google-button" href="/api/auth/google" hidden>
+          <img src="/assets/google-g.svg" width="20" height="20" alt="">
+          Continue with Google
+        </a>
+        <button id="google-unavailable" class="button google-button" disabled>
+          <img src="/assets/google-g.svg" width="20" height="20" alt="">
+          Continue with Google
+        </button>
+        <p id="sign-in-message" class="sign-in-message" role="status">Checking sign-in availability…</p>
+        <a id="back-to-arena" class="sign-in-back" href="/" hidden>Back to the arena</a>
+      </div>
+      <div class="sign-in-art" aria-hidden="true"></div>
+    </section>
+    <noscript><p class="sign-in-message">JavaScript is required to continue with Google.</p></noscript>
+  </main>
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <p>Created by <strong>Rimuru</strong></p>
+      <p>© 2026 NSEC Battleground. All rights reserved.</p>
+    </div>
+  </footer>
+</body>
+</html>

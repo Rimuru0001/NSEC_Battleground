@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08090b">
+  <meta name="robots" content="noindex">
+  <title>Admin · NSEC Battleground</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/js/admin.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="shell header-inner admin-header">
+      <a class="brand" href="/"><span class="brand-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg></span>NSEC Battleground</a>
+      <div class="admin-nav"><a class="button subtle" href="/">View Arena</a><button class="button secondary" id="sign-out" hidden>Sign Out</button></div>
+    </div>
+  </header>
+  <main class="shell admin-main">
+    <section id="admin-panel" hidden aria-labelledby="admin-heading">
+      <div class="page-heading admin-page-heading">
+        <div><p class="eyebrow"><span></span> NSEC Battleground</p><h1 id="admin-heading">Arena Administration</h1><p>Schedule contests and manage problem sets and challenges.</p></div>
+        <button class="button primary" id="add-item">Add Event</button>
+      </div>
+      <div class="problem-card">
+        <nav class="admin-tabs" aria-label="Manage content">
+          <button type="button" data-section="events" aria-pressed="true">Events</button>
+          <button type="button" data-section="sets" aria-pressed="false">Problem Sets</button>
+          <button type="button" data-section="problems" aria-pressed="false">Challenges</button>
+        </nav>
+        <div class="table-scroll">
+          <table class="admin-table">
+            <thead><tr><th scope="col">Title</th><th scope="col" id="admin-detail-heading">Problem Set</th><th scope="col">Details</th><th scope="col">Actions</th></tr></thead>
+            <tbody id="admin-items"></tbody>
+          </table>
+        </div>
+      </div>
+      <section class="problem-card admin-accounts" id="admin-accounts" aria-labelledby="admin-accounts-heading" hidden>
+        <h2 id="admin-accounts-heading">Admin accounts</h2>
+        <p id="admin-owner" class="admin-hint"></p>
+        <form class="admin-form add-admin-form" id="add-admin-form">
+          <label>Gmail or Google Workspace email
+            <input type="email" name="email" autocomplete="off" maxlength="254" required>
+          </label>
+          <button class="button primary" type="submit">Add Admin</button>
+        </form>
+        <ul id="admin-account-list" class="admin-account-list" aria-label="Additional admins"></ul>
+        <p id="admin-account-message" class="admin-message" role="status" hidden></p>
+      </section>
+    </section>
+    <p id="admin-message" class="admin-message" role="status">Checking admin access…</p>
+    <noscript>Enable JavaScript to use the admin panel.</noscript>
+  </main>
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <a href="/" class="footer-brand">NSEC Battleground</a>
+      <p>Created by <strong>Rimuru</strong></p>
+      <p>© 2026 NSEC Battleground. All rights reserved.</p>
+    </div>
+  </footer>
+  <dialog id="edit-dialog" class="admin-editor" aria-labelledby="edit-heading">
+    <h2 id="edit-heading"></h2>
+    <form id="edit-form" class="admin-form">
+      <div class="admin-fields" id="edit-fields"></div>
+      <p id="edit-error" class="admin-message" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close="edit-dialog">Cancel</button>
+        <button class="button primary" id="save-item">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-heading">
+    <h2 id="delete-heading">Remove this item?</h2>
+    <p id="delete-description"></p>
+    <p id="delete-error" class="admin-message" role="alert" hidden></p>
+    <form id="delete-form" class="dialog-actions">
+      <button type="button" class="button secondary" data-close="delete-dialog">Cancel</button>
+      <button class="button danger" id="delete-item">Remove</button>
+    </form>
+  </dialog>
+</body>
+</html>

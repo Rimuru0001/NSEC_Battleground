@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sample code runner</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:">
+</head>
+<body>
+<script>
+  // Each run gets an isolated worker inside this sandboxed frame.
+  function runInWorker() {
+    const reply = self.postMessage.bind(self);
+    const stringify = JSON.stringify;
+    self.onmessage = ({ data }) => {
+      try {
+        const solve = new Function('"use strict";\n' + data.source + '\n;return solve;')();
+        const outputs = [];
+        for (const args of data.inputs) {
+          const output = solve(...args);
+          outputs.push(typeof output === 'number' || typeof output === 'boolean' ? stringify(output) : 'Invalid return value');
+        }
+        reply({ outputs });
+      } catch (error) {
+        reply({ error: String(error.message || error).slice(0, 400) });
+      }
+    };
+  }
+
+  addEventListener('message', (event) => {
+    if (event.source !== parent || event.data?.type !== 'run') return;
+    const url = URL.createObjectURL(new Blob(['(' + runInWorker.toString() + ')()'], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+
+    function finish(result) {
+      worker.terminate();
+      URL.revokeObjectURL(url);
+      parent.postMessage({ type: 'result', ...result }, event.origin);
+    }
+
+    worker.onmessage = ({ data }) => finish(data);
+    worker.onerror = (error) => finish({ error: error.message || 'The code runner stopped unexpectedly.' });
+    worker.postMessage({ source: event.data.source, inputs: event.data.inputs });
+  });
+</script>
+</body>
+</html>
