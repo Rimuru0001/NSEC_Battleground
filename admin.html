@@ -3,25 +3,55 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#08090b">
+  <meta name="theme-color" content="#f5f7f6">
   <meta name="robots" content="noindex">
   <title>Admin · NSEC Battleground</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/js/menu.js"></script>
   <script type="module" src="/js/admin.js"></script>
 </head>
 <body>
   <header class="header">
-    <div class="shell header-inner admin-header">
-      <a class="brand" href="/"><span class="brand-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg></span>NSEC Battleground</a>
-      <div class="admin-nav"><a class="button subtle" href="/">View Arena</a><button class="button secondary" id="sign-out" hidden>Sign Out</button></div>
+    <div class="shell header-inner">
+      <button class="menu-icon-button" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu" aria-haspopup="dialog" aria-expanded="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <a class="brand" href="/">
+        <span class="brand-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg></span>
+        <span class="brand-name">NSEC Battleground</span>
+      </a>
     </div>
   </header>
+  <dialog id="site-menu" class="site-menu" aria-labelledby="menu-title">
+    <div class="menu-content">
+      <div class="menu-heading">
+        <h2 id="menu-title">Menu</h2>
+        <button class="menu-icon-button" data-menu-close type="button" aria-label="Close menu" autofocus>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <nav class="menu-links" aria-label="Main navigation">
+        <a href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>View Arena</a>
+      </nav>
+      <div class="menu-links menu-preferences">
+        <button class="theme-toggle" data-theme-toggle type="button" hidden>
+          <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 0 1 10.6 3.1 9 9 0 1 0 20.9 13.4Z"/></svg>
+          <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
+          <span data-theme-label></span>
+        </button>
+        <button id="sign-out" type="button" data-menu-close hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5m5-12 4 4-4 4m-6-4h10"/></svg>Sign Out
+        </button>
+      </div>
+    </div>
+  </dialog>
   <main class="shell admin-main">
     <section id="admin-panel" hidden aria-labelledby="admin-heading">
       <div class="page-heading admin-page-heading">
-        <div><p class="eyebrow"><span></span> NSEC Battleground</p><h1 id="admin-heading">Arena Administration</h1><p>Schedule contests and manage problem sets and challenges.</p></div>
+        <div><h1 id="admin-heading">Arena Administration</h1><p>Schedule contests and manage problem sets and challenges.</p></div>
         <button class="button primary" id="add-item">Add Event</button>
       </div>
       <div class="problem-card">

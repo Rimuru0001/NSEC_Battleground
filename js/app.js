@@ -1,4 +1,5 @@
 import { contest as demoContest, starter } from './catalog.js';
+import { defaultLanguage, draftLanguage } from './languages.js';
 import { createArenaService, requestJson, storageKey } from './service.js';
 import { difficulty, escapeHtml as html, icon } from './ui.js';
 
@@ -10,6 +11,7 @@ const leaderboard = find('#leaderboard-view');
 const workspace = find('#workspace-view');
 const resultsView = find('#results-view');
 const dialog = find('#arena-dialog');
+const menu = find('#site-menu');
 const badge = find('#session-badge');
 
 let storage;
@@ -40,8 +42,12 @@ let problems = [];
 let eventId = new URL(window.location.href).searchParams.get('event');
 let archiveSet;
 let catalogFailed = false;
+let standings = { rows: [] };
+let standingsSequence = 0;
 
 const eventPicker = find('#event-picker');
+const standingsPicker = find('#standings-picker');
+const standingsPickerField = find('#standings-picker-field');
 const setPicker = find('#set-picker');
 
 function numberChallenges(list) {
@@ -60,10 +66,15 @@ function syncSelection() {
     : numberChallenges(catalog.problems.filter(problem => problem.setId === contest?.setId));
 
   find('#contest-title').textContent = contest?.name || (catalogFailed ? 'Catalog unavailable' : 'No published contests');
-  find('#contest-title').hidden = !isActive() && catalog.events.length > 1;
-  eventPicker.hidden = isActive() || catalog.events.length < 2;
-  eventPicker.innerHTML = catalog.events.map(event => '<option value="' + html(event.id) + '">' + html(event.title) + '</option>').join('');
-  if (eventId) eventPicker.value = eventId;
+  const canPickEvent = !isActive() && catalog.events.length > 1;
+  find('#contest-title').hidden = canPickEvent;
+  eventPicker.hidden = !canPickEvent;
+  standingsPickerField.hidden = !canPickEvent;
+  const eventOptions = catalog.events.map(event => '<option value="' + html(event.id) + '">' + html(event.title) + '</option>').join('');
+  for (const picker of [eventPicker, standingsPicker]) {
+    picker.innerHTML = eventOptions;
+    if (eventId) picker.value = eventId;
+  }
 
   find('#contest-duration').textContent = contest ? contest.durationMinutes + ' minutes' : '';
   find('#contest-duration').parentElement.hidden = !contest;
@@ -97,7 +108,11 @@ function dateRange(event) {
 }
 
 function updateEventPhase() {
-  find('#contest-phase').textContent = eventPhase(contest) || 'Contests';
+  const phase = eventPhase(contest);
+  const label = find('#contest-phase');
+  label.textContent = phase;
+  label.hidden = !phase;
+  label.dataset.phase = phase.toLowerCase();
   const window = find('#contest-window');
   const schedule = dateRange(contest);
   window.textContent = schedule;
@@ -164,22 +179,56 @@ function renderProblems() {
 }
 
 function renderStandings() {
-  const standings = contest ? service.getStandings(contest.id) : [];
-  const demo = contest?.id === demoContest.id;
-  find('#sidebar-standings-label').textContent = demo ? 'Demo standings' : 'Scores from this browser';
-  find('#standings-event').textContent = contest?.name ?? '';
-  find('#standings-description').textContent = demo ? 'Demo standings with your score from this browser.' : 'Scores from this browser.';
-  find('#rank-preview').innerHTML = standings.slice(0, 3).map((person, index) => `
+  const current = standings.eventId === contest?.id ? standings : { rows: [], loading: true };
+  const status = !contest ? 'No contest selected.'
+    : current.failed ? 'Could not load standings. Try again in a moment.'
+    : current.loading ? 'Loading standings…' : 'No participants yet.';
+  const sidebarLabel = find('#sidebar-standings-label');
+  sidebarLabel.textContent = contest?.name ?? '';
+  sidebarLabel.hidden = !contest;
+  const standingsEvent = find('#standings-event');
+  standingsEvent.textContent = contest?.name ?? '';
+  standingsEvent.hidden = !contest || !standingsPickerField.hidden;
+
+  const rows = current.rows.map(person => {
+    const name = person.name.trim();
+    const initials = name.split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+    return { ...person, name: html(name), avatar: `<span class="avatar" aria-hidden="true">${html(initials)}</span>` };
+  });
+  find('#rank-preview').innerHTML = rows.slice(0, 3).map((person, index) => `
     <li><span class="rank-number ${index === 0 ? 'first' : ''}">${String(index + 1).padStart(2, '0')}</span>
-      <span class="avatar ${person.color}" aria-hidden="true">${person.initials}</span>
+      ${person.avatar}
       <span class="rank-name">${person.name}</span>
       <span class="rank-score" aria-label="${person.score} points">${person.score}</span></li>
-  `).join('') || '<li class="empty-standings">No scores yet.</li>';
-  find('#leaderboard-rows').innerHTML = standings.map((person, index) => `
+  `).join('') || `<li class="empty-standings">${status}</li>`;
+  find('#leaderboard-rows').innerHTML = rows.map((person, index) => `
     <tr class="${person.personal ? 'personal' : ''}"><td>${index + 1}</td>
-      <td><span class="avatar ${person.color}" aria-hidden="true">${person.initials}</span><strong>${person.name}</strong></td>
-      <td>${person.solved} / ${problems.length}</td><td>${person.score}</td></tr>
-  `).join('') || '<tr><td colspan="4" class="empty">No scores yet.</td></tr>';
+      <td>${person.avatar}<strong>${person.name}</strong></td>
+      <td>${person.solved} / ${person.totalProblems}</td><td>${person.score}</td></tr>
+  `).join('') || `<tr><td colspan="4" class="empty">${status}</td></tr>`;
+}
+
+async function refreshStandings() {
+  const eventId = contest?.id;
+  if (!eventId || !user) {
+    standings = { eventId, rows: [] };
+    renderStandings();
+    return;
+  }
+  const sequence = ++standingsSequence;
+  if (standings.eventId !== eventId || standings.failed) {
+    standings = { eventId, rows: [], loading: true };
+  }
+  renderStandings();
+  try {
+    const rows = await service.loadStandings(eventId);
+    if (sequence !== standingsSequence || eventId !== contest?.id) return;
+    standings = { eventId, rows };
+  } catch {
+    if (sequence !== standingsSequence || eventId !== contest?.id) return;
+    standings = { eventId, rows: [], failed: true };
+  }
+  renderStandings();
 }
 
 const reasons = {
@@ -200,13 +249,14 @@ function renderResults() {
   const event = attemptEvent(attempt);
   const verdicts = { accepted: 'Accepted', failed: 'Tests failed', error: 'Execution error' };
   const total = problems.reduce((sum, problem) => sum + problem.points, 0);
-  const score = service.getStandings(attempt.contestId).find(person => person.personal)?.score ?? 0;
+  const solved = problems.filter(problem => Object.hasOwn(attempt.accepted, problem.id));
+  const score = solved.reduce((sum, problem) => sum + problem.points, 0);
   resultsView.innerHTML = `
-    <div class="page-heading"><p class="eyebrow"><span></span> ${html(event?.name ?? 'Contest')}</p>
+    <div class="page-heading"><p class="eyebrow">${html(event?.name ?? 'Contest')}</p>
       <h1 id="results-heading">Contest submitted</h1><p>${reasons[attempt.reason]}</p></div>
     <div class="results-stats">
       <div><span>Score</span><strong>${score} / ${total}</strong></div>
-      <div><span>Challenges solved</span><strong>${Object.keys(attempt.accepted).length} / ${problems.length}</strong></div>
+      <div><span>Challenges solved</span><strong>${solved.length} / ${problems.length}</strong></div>
       <div><span>Tab switches</span><strong>${attempt.tabSwitches}</strong></div>
     </div>
     <div class="leaderboard-card table-scroll">
@@ -215,15 +265,15 @@ function renderResults() {
         <tbody>${problems.map(problem => {
           const accepted = attempt.accepted[problem.id];
           const code = attempt.drafts[problem.id];
-          const hasDraft = Boolean(code?.trim()) && code !== starter(problem);
+          const hasDraft = Boolean(code?.trim()) && code !== starter(problem, draftLanguage(attempt, problem.id));
           const verdict = attempt.finalGrades?.[problem.id];
           const result = accepted ? 'Accepted' : verdict ? verdicts[verdict] : hasDraft ? 'Judging submitted draft…' : 'No submission';
           return `<tr><td>${html(problem.title)}</td><td>${result}</td><td>${accepted ? problem.points : 0}</td></tr>`;
         }).join('')}</tbody>
       </table>
     </div>
-    <p class="results-note">Your submitted code is saved to your account. This score reflects checks run in this browser.</p>
-    <div class="hero-actions"><a class="button primary" href="#leaderboard">View Leaderboard</a><a class="button secondary" href="#problems">Practice Problems</a></div>
+    <p class="results-note">Your submitted code is saved to your account. Your score reflects the checks it passed.</p>
+    <div class="results-actions"><a class="button primary" href="#leaderboard">View Leaderboard</a><a class="button secondary" href="#problems">Practice Problems</a></div>
   `;
 }
 
@@ -244,7 +294,7 @@ async function renderRoute(focus = false) {
   leaderboard.hidden = view !== 'leaderboard';
   workspace.hidden = view !== 'solve';
   resultsView.hidden = view !== 'results';
-  find('#problems-heading').textContent = view === 'arena' ? 'Problem Set' : 'Problem Archive';
+  find('#problems-heading').textContent = view === 'arena' ? 'Problems' : 'Problem Archive';
 
   const nav = view === 'solve' ? 'problems' : view === 'results' ? 'arena' : view;
   for (const link of document.querySelectorAll('[data-nav]')) {
@@ -253,7 +303,7 @@ async function renderRoute(focus = false) {
   }
 
   if (view === 'arena' || view === 'problems') renderProblems();
-  if (view !== 'solve') renderStandings();
+  if (view !== 'solve') void refreshStandings();
   if (view === 'results') renderResults();
 
   if (view === 'solve') {
@@ -266,6 +316,7 @@ async function renderRoute(focus = false) {
         if (sequence !== routeSequence) return;
         activeWorkspace = mountWorkspace(workspace, problem, challengeList, isActive() ? attempt : null, service, accepted => {
           announce(accepted.title + ' accepted.');
+          if (isActive()) void refreshStandings();
         });
       } catch {
         if (sequence !== routeSequence) return;
@@ -283,7 +334,7 @@ async function renderRoute(focus = false) {
 
 function refreshSession() {
   const label = badge.querySelector('span:last-child');
-  const button = find('#hero-contest');
+  const button = find('#contest-entry');
   const contestButton = button.querySelector('span');
   const phase = eventPhase(contest);
   button.disabled = selecting || (!attempt && (!contest || phase === 'Upcoming' || phase === 'Ended'));
@@ -306,6 +357,7 @@ function refreshSession() {
 }
 
 function openDialog(type, heading, body, buttons) {
+  if (menu.open) menu.close();
   dialog.dataset.type = type;
   dialog.innerHTML = `
     <span class="section-icon">${icon(type === 'rules' || type === 'warning' ? 'shield' : 'flag')}</span>
@@ -342,28 +394,42 @@ async function judgeFinalDrafts() {
   const submitted = attempt;
   const pending = (submitted.problems ?? []).filter(problem => {
     const source = submitted.drafts[problem.id];
-    return source?.trim() && source !== starter(problem) && source !== submitted.accepted[problem.id]?.source
-      && !submitted.finalGrades?.[problem.id];
+    const language = draftLanguage(submitted, problem.id);
+    const accepted = submitted.accepted[problem.id];
+    const sameSolution = source === accepted?.source && language === (accepted?.language ?? defaultLanguage);
+    return source?.trim() && source !== starter(problem, language) && !sameSolution && !submitted.finalGrades?.[problem.id];
   });
   if (!pending.length) return;
 
   judgingFinalDrafts = true;
+  let scoreChanged = false;
   try {
     const { runChecks } = await import('./judge.js');
     for (const problem of pending) {
       if (document.hidden || attempt?.id !== submitted.id) break;
-      const results = await runChecks(submitted.drafts[problem.id], problem.samples, problem.checks);
+      let results;
+      try {
+        results = await runChecks(submitted.drafts[problem.id], problem.samples, problem.checks, {
+          language: draftLanguage(submitted, problem.id), problemId: problem.id,
+          eventId: submitted.contestId, attemptId: submitted.id, submit: true
+        });
+      } catch {
+        announce('Some submitted drafts are waiting for their compiler.');
+        continue;
+      }
+      if (results.unavailable) continue;
       const verdict = results.error ? 'error' : results.passed === results.total ? 'accepted' : 'failed';
       const graded = service.recordFinalGrade({ attemptId: submitted.id, problemId: problem.id, verdict });
       if (!graded) break;
       attempt = graded;
+      if (verdict === 'accepted') scoreChanged = true;
       if (!resultsView.hidden) renderResults();
-      if (!leaderboard.hidden || !problemView.hidden) renderStandings();
     }
   } catch {
     announce('Submitted drafts are saved. Reload this page to retry judging.');
   } finally {
     judgingFinalDrafts = false;
+    if (scoreChanged) void refreshStandings();
   }
 }
 
@@ -460,6 +526,7 @@ async function startContest() {
     closeDialog();
     syncSelection();
     startTimer();
+    void refreshStandings();
     if (isActive()) resume();
     else navigate('#results');
   } catch (error) {
@@ -599,6 +666,7 @@ document.addEventListener('visibilitychange', () => {
       showPendingDialog();
     }
     void judgeFinalDrafts();
+    if (!leaderboard.hidden || !problemView.hidden) void refreshStandings();
   }
 });
 
@@ -606,16 +674,16 @@ window.addEventListener('storage', event => {
   if (event.key === storageKey) {
     attempt = service.getAttempt();
     if (!problemView.hidden) renderProblems();
-    if (!leaderboard.hidden) renderStandings();
+    if (!leaderboard.hidden || !problemView.hidden) void refreshStandings();
   }
 });
 
 window.addEventListener('pagehide', () => { void activeWorkspace?.flush(); });
 window.addEventListener('hashchange', () => void renderRoute(true));
 
-eventPicker.addEventListener('change', async () => {
+async function changeEvent(event) {
   if (isActive()) return;
-  eventId = eventPicker.value;
+  eventId = event.currentTarget.value;
   const url = new URL(window.location.href);
   url.searchParams.set('event', eventId);
   history.replaceState(null, '', url);
@@ -624,7 +692,10 @@ eventPicker.addEventListener('change', async () => {
     void renderRoute();
     void judgeFinalDrafts();
   }
-});
+}
+
+eventPicker.addEventListener('change', changeEvent);
+standingsPicker.addEventListener('change', changeEvent);
 
 setPicker.addEventListener('change', () => {
   archiveSet = setPicker.value;

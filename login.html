@@ -3,26 +3,51 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#08090b">
+  <meta name="theme-color" content="#f5f7f6">
   <title>Sign in · NSEC Battleground</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/login.css">
+  <script type="module" src="/js/menu.js"></script>
   <script type="module" src="/js/login.js"></script>
 </head>
 <body class="sign-in-page">
   <header class="header">
     <div class="shell header-inner">
-      <a class="brand" href="/login">
+      <button class="menu-icon-button" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu" aria-haspopup="dialog" aria-expanded="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <a class="brand" href="/">
         <span class="brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg></span>
-        NSEC Battleground
+        <span class="brand-name">NSEC Battleground</span>
       </a>
     </div>
   </header>
-  <main class="shell sign-in-shell">
-    <section class="sign-in-card" aria-labelledby="sign-in-heading">
+  <dialog id="site-menu" class="site-menu" aria-labelledby="menu-title">
+    <div class="menu-content">
+      <div class="menu-heading">
+        <h2 id="menu-title">Menu</h2>
+        <button class="menu-icon-button" data-menu-close type="button" aria-label="Close menu" autofocus>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="menu-links">
+        <button class="theme-toggle" data-theme-toggle type="button" hidden>
+          <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 0 1 10.6 3.1 9 9 0 1 0 20.9 13.4Z"/></svg>
+          <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
+          <span data-theme-label></span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+  <main class="sign-in-shell">
+    <section class="shell sign-in-card" aria-labelledby="sign-in-heading">
+      <div class="sign-in-art" aria-hidden="true">
+        <div class="sign-in-glyph"><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg></div>
+      </div>
       <div class="sign-in-content">
-        <h1 id="sign-in-heading">Sign in</h1>
+        <h1 id="sign-in-heading">Sign in to the arena</h1>
         <p id="sign-in-description">Use your Google account to enter the arena, join contests, and access your submissions.</p>
         <a id="google-link" class="button google-button" href="/api/auth/google" hidden>
           <img src="/assets/google-g.svg" width="20" height="20" alt="">
@@ -35,7 +60,6 @@
         <p id="sign-in-message" class="sign-in-message" role="status">Checking sign-in availability…</p>
         <a id="back-to-arena" class="sign-in-back" href="/" hidden>Back to the arena</a>
       </div>
-      <div class="sign-in-art" aria-hidden="true"></div>
     </section>
     <noscript><p class="sign-in-message">JavaScript is required to continue with Google.</p></noscript>
   </main>

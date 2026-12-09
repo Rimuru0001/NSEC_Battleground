@@ -5,14 +5,8 @@ export const contest = {
   warningsAllowed: 2
 };
 
-export const sampleStandings = [
-  { name: 'ByteKnight', initials: 'BK', color: 'violet', solved: 5, score: 500 },
-  { name: 'NullPointer', initials: 'NP', color: 'blue', solved: 4, score: 425 },
-  { name: 'StackSmith', initials: 'SS', color: 'orange', solved: 3, score: 325 },
-  { name: 'BitShifter', initials: 'BS', color: 'blue', solved: 3, score: 225 },
-  { name: 'QueuePilot', initials: 'QP', color: 'violet', solved: 2, score: 125 }
-];
-
-export function starter(problem) {
+export function starter(problem, language = 'javascript') {
+  if (language === 'python') return 'def solve(*args):\n    # Write your solution here.\n    pass\n';
+  if (language !== 'javascript') return '';
   return 'function ' + problem.signature + ' {\n  // Write your solution here.\n  \n}\n';
 }

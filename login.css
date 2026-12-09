@@ -1,56 +1,76 @@
 .sign-in-shell {
   display: grid;
-  place-items: center;
   align-content: center;
-  min-height: 440px;
-  padding-block: clamp(26px, 8vh, 90px);
+  min-height: 525px;
+  padding-block: 40px;
 }
 .sign-in-card {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  width: min(100%, 950px);
-  min-height: 410px;
+  grid-template-columns: minmax(0, .92fr) minmax(0, 1fr);
+  width: min(100% - 44px, 870px);
+  min-height: 385px;
   overflow: hidden;
-  border: 1px solid #30353a;
-  border-radius: 17px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
   background: var(--surface);
-}
-.sign-in-content {
-  align-self: center;
-  padding: clamp(24px, 5vw, 56px);
-}
-.sign-in-content h1 {
-  margin: 0 0 13px;
-  font: 700 clamp(2.65rem, 6vw, 4.1rem)/1 var(--display);
-  letter-spacing: -.07em;
-}
-.sign-in-content p { color: var(--muted); }
-.google-button {
-  min-height: 48px;
-  margin-top: 25px;
-  padding-inline: 16px;
-  background: #f4f6fa;
-  border-color: #f4f6fa;
-  color: #202124;
-}
-.google-button:where(a):hover { background: #dfe8fc; border-color: #dfe8fc; }
-.sign-in-message { margin-top: 13px; font-size: .875rem; }
-.sign-in-message.error { color: var(--red); }
-.sign-in-back {
-  display: block;
-  width: max-content;
-  margin-top: 14px;
-  color: var(--green);
-  font-size: .875rem;
+  box-shadow: var(--shadow);
 }
 .sign-in-art {
-  background: linear-gradient(90deg, #111216 0%, #0a1310b0 32%, #06090935 100%),
-    url("./assets/terrain.webp") 76% center / cover no-repeat, #0a0d0d;
+  position: relative;
+  display: grid;
+  min-height: 175px;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(var(--hero-grid) 1px, transparent 1px) center / 16px 16px,
+    linear-gradient(140deg, var(--hero-bg), var(--hero-end));
+  border-right: 1px solid var(--border);
 }
-.sign-in-page .footer-inner { justify-content: space-between; }
-@media (max-width: 620px) {
-  .sign-in-shell { min-height: auto; }
-  .sign-in-card { grid-template-columns: minmax(0, 1fr); min-height: auto; }
-  .sign-in-art { grid-row: 1; min-height: 115px; background-position: center, center 53%; }
-  .sign-in-content { padding-block: 28px 34px; }
+.sign-in-glyph {
+  position: relative;
+  display: grid;
+  width: clamp(86px, 15vw, 140px);
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid #39574a;
+  border-radius: 24px;
+  background: #12382a;
+  box-shadow: 0 16px 30px #12382a38;
+  color: #a8f2c5;
+}
+.sign-in-glyph::before, .sign-in-glyph::after {
+  position: absolute;
+  inset: -17px;
+  border: 1px solid var(--accent-border);
+  border-radius: 33px;
+  content: "";
+}
+.sign-in-glyph::after { inset: -32px; border-radius: 41px; opacity: .6; }
+.sign-in-glyph svg { width: 53%; height: 53%; stroke-width: 1.5; }
+[data-theme="dark"] .sign-in-glyph {
+  border-color: var(--border-strong);
+  background: var(--surface-inset);
+  box-shadow: var(--shadow);
+}
+[data-theme="dark"] .sign-in-glyph::before,
+[data-theme="dark"] .sign-in-glyph::after { border-color: var(--border-strong); }
+.sign-in-content { align-self: center; padding: clamp(24px, 5vw, 54px); }
+.sign-in-content h1 {
+  margin-bottom: 11px;
+  font: 700 clamp(1.95rem, 4vw, 2.65rem)/1.06 var(--display);
+  letter-spacing: -.055em;
+}
+.sign-in-content p { max-width: 36ch; color: var(--muted); }
+.google-button { width: 100%; min-height: 47px; margin-top: 22px; border-color: var(--border-strong); background: var(--surface); color: var(--text); }
+.google-button:where(a):hover { background: var(--accent-surface); border-color: var(--accent-border); color: var(--accent); }
+.sign-in-message { margin-top: 12px; font-size: .84rem; }
+.sign-in-message.error { color: var(--red); }
+.sign-in-back { display: inline-block; margin-top: 12px; color: var(--accent); font-size: .85rem; font-weight: 650; }
+.sign-in-back:hover { text-decoration: underline; }
+.sign-in-page noscript { display: block; margin: 12px auto 0; padding-inline: 14px; color: var(--muted); }
+@media (max-width: 600px) {
+  .sign-in-shell { min-height: auto; padding-block: 22px 34px; }
+  .sign-in-card { grid-template-columns: minmax(0, 1fr); width: min(100% - 28px, 425px); min-height: 0; }
+  .sign-in-art { border-right: 0; border-bottom: 1px solid var(--border); }
+  .sign-in-content { padding: 25px 21px; }
 }

@@ -1,11 +1,11 @@
-import { contest, sampleStandings } from './catalog.js';
+import { defaultLanguage, draftLanguage, draftSource, updateDraft } from './languages.js';
 
 export const storageKey = 'nsec-battleground-v1';
 
-export async function requestJson(path, { method = 'GET', body, keepalive = false } = {}) {
+export async function requestJson(path, { method = 'GET', body, keepalive = false, signal } = {}) {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const response = await fetch(path, {
-    method, credentials: 'same-origin',
+    method, signal, credentials: 'same-origin',
     headers: payload ? { 'content-type': 'application/json' } : undefined,
     body: payload, keepalive: keepalive && (!payload || new TextEncoder().encode(payload).length < 60_000)
   });
@@ -52,11 +52,14 @@ export function createArenaService(browserStorage) {
 
   function progressFor(current) {
     const entry = read().grades[current.id] ?? { accepted: {}, finalGrades: {} };
-    const drafts = { ...current.drafts };
-    for (const draft of pending.values()) {
-      if (draft.attemptId === current.id) drafts[draft.problemId] = draft.source;
+    const progress = {
+      ...current, ...entry, drafts: { ...current.drafts }, draftLanguages: { ...current.draftLanguages },
+      alternateDrafts: Object.fromEntries(Object.entries(current.alternateDrafts ?? {}).map(([id, drafts]) => [id, { ...drafts }]))
+    };
+    for (const draft of [...pending.values()].sort((a, b) => a.editVersion - b.editVersion)) {
+      if (draft.attemptId === current.id) updateDraft(progress, draft);
     }
-    return { ...current, drafts, ...entry };
+    return progress;
   }
 
   function takeResponse(data, eventId) {
@@ -69,14 +72,15 @@ export function createArenaService(browserStorage) {
     if (Number.isFinite(time)) serverDifference = time - Date.now();
   }
 
-  function stageDraft(attemptId, problemId, source) {
+  function stageDraft(attemptId, problemId, source, language = defaultLanguage, force = false) {
     if (!attemptId || attempt?.id !== attemptId || attempt.finishedAt !== null) return null;
-    const existing = pending.get(problemId);
-    if (existing?.attemptId === attemptId && existing.source === source) return existing;
-    if (!existing && attempt.drafts[problemId] === source) return null;
+    const key = problemId + ':' + language;
+    const existing = pending.get(key);
+    if (!force && existing?.attemptId === attemptId && existing.source === source) return existing;
+    if (!force && !existing && draftSource(attempt, problemId, language) === source) return null;
     lastEdit = Math.max(lastEdit + 1, Date.now() * 1000);
-    const draft = { attemptId, problemId, source, editVersion: lastEdit };
-    pending.set(problemId, draft);
+    const draft = { attemptId, problemId, language, source, editVersion: lastEdit };
+    pending.set(key, draft);
     return draft;
   }
 
@@ -92,9 +96,12 @@ export function createArenaService(browserStorage) {
       keepalive: action === 'switch' || action === 'finish' || action === 'draft'
     });
     takeResponse(data, eventId);
-    if (draft && pending.get(draft.problemId) === draft
-        && (data.attempt?.drafts[draft.problemId] === draft.source || data.attempt?.finishedAt !== null)) {
-      pending.delete(draft.problemId);
+    if (draft) {
+      const key = draft.problemId + ':' + draft.language;
+      if (pending.get(key) === draft &&
+          (draftSource(data.attempt, draft.problemId, draft.language) === draft.source || data.attempt?.finishedAt !== null)) {
+        pending.delete(key);
+      }
     }
     return data.attempt ? progressFor(data.attempt) : null;
   }
@@ -125,35 +132,36 @@ export function createArenaService(browserStorage) {
     },
 
     stageDraft,
-    async saveDraft({ attemptId, problemId, source }) {
+    async saveDraft({ attemptId, problemId, source, language = defaultLanguage }) {
       if (!attemptId) {
         const state = read();
-        state.practice.drafts[problemId] = source;
+        updateDraft(state.practice, { problemId, language, source });
         write(state);
         return true;
       }
-      const draft = stageDraft(attemptId, problemId, source);
+      const draft = stageDraft(attemptId, problemId, source, language);
       if (!draft) return attempt?.id === attemptId && attempt.finishedAt === null;
       const saved = await commit('draft', {}, draft);
-      return saved?.drafts[problemId] === source;
+      return draftSource(saved, problemId, language) === source;
     },
 
-    async submitCode({ attemptId, problemId, source }) {
+    async submitCode({ attemptId, problemId, source, language = defaultLanguage }) {
       if (!attemptId) return true;
       if (attempt?.id !== attemptId || attempt.finishedAt !== null) return false;
-      lastEdit = Math.max(lastEdit + 1, Date.now() * 1000);
-      const draft = stageDraft(attemptId, problemId, source) ?? { problemId, source, editVersion: lastEdit };
+      const draft = stageDraft(attemptId, problemId, source, language, true);
       const saved = await commit('submit', {}, draft);
-      return saved?.submissions[problemId]?.source === source;
+      const submission = saved?.submissions[problemId];
+      return submission?.source === source && (submission.language ?? defaultLanguage) === language;
     },
 
-    recordAccepted({ attemptId, problemId, source }) {
+    recordAccepted({ attemptId, problemId, source, language = defaultLanguage }) {
       const state = read();
-      if (!attemptId) state.practice.accepted[problemId] = { source, acceptedAt: Date.now() };
+      if (!attemptId) state.practice.accepted[problemId] = { source, language, acceptedAt: Date.now() };
       else {
-        if (attempt?.id !== attemptId || attempt.submissions[problemId]?.source !== source) return false;
+        const submission = attempt?.submissions[problemId];
+        if (attempt?.id !== attemptId || submission?.source !== source || (submission.language ?? defaultLanguage) !== language) return false;
         const grades = state.grades[attemptId] ??= { accepted: {}, finalGrades: {} };
-        grades.accepted[problemId] = { source, acceptedAt: Date.now() };
+        grades.accepted[problemId] = { source, language, acceptedAt: Date.now() };
       }
       write(state);
       return true;
@@ -168,20 +176,24 @@ export function createArenaService(browserStorage) {
       const state = read();
       const grades = state.grades[attemptId] ??= { accepted: {}, finalGrades: {} };
       grades.finalGrades[problemId] = verdict;
-      if (verdict === 'accepted') grades.accepted[problemId] = { source: attempt.drafts[problemId], acceptedAt: attempt.finishedAt };
+      if (verdict === 'accepted') grades.accepted[problemId] = {
+        source: attempt.drafts[problemId], language: draftLanguage(attempt, problemId), acceptedAt: attempt.finishedAt
+      };
       write(state);
       return progressFor(attempt);
     },
 
-    getStandings(eventId = contest.id) {
-      const standings = eventId === contest.id ? [...sampleStandings] : [];
+    async loadStandings(eventId) {
+      const path = '/api/leaderboard?event=' + encodeURIComponent(eventId);
       if (attempt?.contestId === eventId) {
         const { accepted } = progressFor(attempt);
-        const solved = attempt.problems.filter(problem => Object.hasOwn(accepted, problem.id));
-        standings.push({ name: 'You', initials: 'YO', color: 'green', personal: true,
-          solved: solved.length, score: solved.reduce((sum, problem) => sum + problem.points, 0) });
+        const { standings } = await requestJson(path, {
+          method: 'POST', body: { attemptId: attempt.id, accepted: Object.keys(accepted) }
+        });
+        return standings;
       }
-      return standings.sort((left, right) => right.score - left.score);
+      const { standings } = await requestJson(path);
+      return standings;
     }
   };
 }

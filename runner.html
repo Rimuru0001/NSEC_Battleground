@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>Sample code runner</title>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/pyodide/v0.27.7/full/; connect-src https://cdn.jsdelivr.net/pyodide/v0.27.7/full/; worker-src blob:">
 </head>
 <body>
 <script>
@@ -11,8 +11,43 @@
   function runInWorker() {
     const reply = self.postMessage.bind(self);
     const stringify = JSON.stringify;
-    self.onmessage = ({ data }) => {
+    self.onmessage = async ({ data }) => {
+      let ready = false;
       try {
+        if (data.language === 'python') {
+          const indexURL = 'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
+          importScripts(indexURL + 'pyodide.js');
+          const python = await loadPyodide({ indexURL });
+          ready = true;
+          reply({ ready: true });
+          python.globals.set('_source', data.source);
+          python.globals.set('_inputs', stringify(data.inputs));
+          const results = python.runPython(`
+import json
+import math
+
+def _judge(source, inputs):
+    scope = {"__name__": "__main__"}
+    exec(source, scope)
+    solve = scope["solve"]
+    results = []
+    for args in json.loads(inputs):
+        value = solve(*args)
+        if type(value) in (int, bool) or (type(value) is float and math.isfinite(value)):
+            results.append(value)
+        else:
+            results.append(None)
+    return json.dumps(results)
+
+_judge(_source, _inputs)
+`);
+          const outputs = JSON.parse(results).map(value =>
+            typeof value === 'number' || typeof value === 'boolean' ? stringify(value) : 'Invalid return value');
+          reply({ outputs });
+          return;
+        }
+        ready = true;
+        reply({ ready: true });
         const solve = new Function('"use strict";\n' + data.source + '\n;return solve;')();
         const outputs = [];
         for (const args of data.inputs) {
@@ -21,7 +56,7 @@
         }
         reply({ outputs });
       } catch (error) {
-        reply({ error: String(error.message || error).slice(0, 400) });
+        reply({ error: String(error.message || error).slice(0, 400), unavailable: !ready });
       }
     };
   }
@@ -37,9 +72,12 @@
       parent.postMessage({ type: 'result', ...result }, event.origin);
     }
 
-    worker.onmessage = ({ data }) => finish(data);
+    worker.onmessage = ({ data }) => {
+      if (data.ready) parent.postMessage({ type: 'ready' }, event.origin);
+      else finish(data);
+    };
     worker.onerror = (error) => finish({ error: error.message || 'The code runner stopped unexpectedly.' });
-    worker.postMessage({ source: event.data.source, inputs: event.data.inputs });
+    worker.postMessage({ source: event.data.source, language: event.data.language, inputs: event.data.inputs });
   });
 </script>
 </body>

@@ -1,4 +1,11 @@
-export function runChecks(source, samples, checks = [], { signal } = {}) {
+import { requestJson } from './service.js';
+
+export function runChecks(source, samples, checks = [], { signal, language = 'javascript', problemId, eventId, attemptId, submit = false } = {}) {
+  if (language !== 'javascript' && language !== 'python') {
+    return requestJson('/api/runner', {
+      method: 'POST', signal, body: { language, source, problemId, eventId, attemptId, submit }
+    });
+  }
   const fixtures = [...samples, ...checks];
   return new Promise((resolve) => {
     if (signal?.aborted) {
@@ -12,7 +19,10 @@ export function runChecks(source, samples, checks = [], { signal } = {}) {
     frame.sandbox = 'allow-scripts';
     frame.src = new URL('../runner.html', import.meta.url).href;
 
-    const timeoutId = setTimeout(() => finish({ error: 'Time limit exceeded.' }), 3500);
+    const setupFailure = language === 'python'
+      ? { error: 'The Python runtime could not start.', unavailable: true }
+      : { error: 'Time limit exceeded.' };
+    let timeoutId = setTimeout(() => finish(setupFailure), language === 'python' ? 25_000 : 3500);
 
     function finish(result) {
       clearTimeout(timeoutId);
@@ -27,10 +37,16 @@ export function runChecks(source, samples, checks = [], { signal } = {}) {
     }
 
     function receive(event) {
-      if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data?.type !== 'result') return;
-      const { error, outputs } = event.data;
+      if (event.source !== frame.contentWindow || event.origin !== 'null') return;
+      if (event.data?.type === 'ready') {
+        clearTimeout(timeoutId);
+        timeoutId = setTimeout(() => finish({ error: 'Time limit exceeded.' }), 3500);
+        return;
+      }
+      if (event.data?.type !== 'result') return;
+      const { error, outputs, unavailable } = event.data;
       if (error || !Array.isArray(outputs)) {
-        finish({ error: typeof error === 'string' ? error : 'The runner did not return a result.' });
+        finish({ error: typeof error === 'string' ? error : 'The runner did not return a result.', unavailable });
         return;
       }
 
@@ -48,7 +64,7 @@ export function runChecks(source, samples, checks = [], { signal } = {}) {
     window.addEventListener('message', receive);
     signal?.addEventListener('abort', abort, { once: true });
     frame.onload = () => frame.contentWindow?.postMessage({
-      type: 'run', source, inputs: fixtures.map(fixture => fixture.args)
+      type: 'run', source, language, inputs: fixtures.map(fixture => fixture.args)
     }, '*');
     document.body.append(frame);
   });
