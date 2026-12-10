@@ -26,6 +26,16 @@
 .admin-form textarea { min-height: 72px; resize: vertical; }
 .admin-form small { color: var(--muted); font-weight: 400; }
 .admin-form .test-fixtures { font: .85rem/1.5 var(--mono); }
+.event-challenges { min-width: 0; border-block: 1px solid var(--border); padding-block: 5px; }
+.event-challenges fieldset { min-width: 0; margin: 0 0 5px; padding: 0; border: 0; }
+.event-challenge-search { margin-top: 10px; }
+.event-challenge-picker { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block: 8px 12px; }
+.event-challenge-picker label { flex: 1 1 200px; }
+#event-challenges-list { max-height: 260px; overflow-y: auto; margin-top: 8px; padding-inline-end: 5px; }
+.event-challenge-row { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); }
+.event-challenge-title { font-size: .875rem; font-weight: 650; overflow-wrap: anywhere; }
+.event-challenge-title small { display: block; }
+.event-challenge-row .button { min-height: 34px; padding-inline: 4px; font-size: .8rem; }
 @media (max-width: 540px) {
   .admin-fields { grid-template-columns: minmax(0, 1fr); }
   .admin-table th, .admin-table td { padding-inline: 8px; }

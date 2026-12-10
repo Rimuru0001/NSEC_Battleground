@@ -1,5 +1,7 @@
 import { contest as demoContest, starter } from './catalog.js';
+import { eventProblems } from './event-problems.js';
 import { defaultLanguage, draftLanguage } from './languages.js';
+import { bindProfile, renderAvatar } from './profile.js';
 import { createArenaService, requestJson, storageKey } from './service.js';
 import { difficulty, escapeHtml as html, icon } from './ui.js';
 
@@ -44,21 +46,32 @@ let archiveSet;
 let catalogFailed = false;
 let standings = { rows: [] };
 let standingsSequence = 0;
+let practiceFilter = 'all';
+let nextBattleStart = Infinity;
+let focusPracticeSearch = false;
 const codeforcesOption = 'external:codeforces';
 const problemsPerPage = 30;
 let problemPage = 0;
 let codeforces = { problems: [], status: 'idle' };
+const formatNumber = new Intl.NumberFormat();
+const battleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
+const dayKey = date => date.toDateString();
 
 const eventPicker = find('#event-picker');
 const standingsPicker = find('#standings-picker');
 const standingsPickerField = find('#standings-picker-field');
 const setPicker = find('#set-picker');
+const headerSearch = find('#header-search');
+const practiceSearch = find('#problem-search');
+const countdown = find('#battle-countdown');
+const clockDigits = [...countdown.querySelectorAll('[data-clock]')];
 
-function numberChallenges(list) {
+function numberChallenges(list, groupBySet = true) {
   const setPositions = new Map();
-  return list.map(problem => {
-    const index = setPositions.get(problem.setId) ?? 0;
-    setPositions.set(problem.setId, index + 1);
+  return list.map((problem, position) => {
+    const index = groupBySet ? (setPositions.get(problem.setId) ?? 0) : position;
+    if (groupBySet) setPositions.set(problem.setId, index + 1);
     return { ...problem, letter: problem.letter ?? (index < 26 ? String.fromCharCode(65 + index) : String(index + 1)) };
   });
 }
@@ -68,15 +81,15 @@ function attemptEvent(entry) {
 }
 
 function syncSelection() {
-  const published = catalog.events.find(event => event.id === (eventId ?? attempt?.contestId)) ?? catalog.events[0];
+  const published = catalog.events.find(event => event.id === (eventId ?? attempt?.contestId))
+    ?? catalog.events.find(event => eventPhase(event) === 'Live') ?? catalog.events[0];
   contest = isActive() ? attemptEvent(attempt) : published && { ...published, name: published.title };
   eventId = contest?.id;
-  problems = isActive() ? numberChallenges(attempt.problems ?? [])
-    : numberChallenges(catalog.problems.filter(problem => problem.setId === contest?.setId));
+  problems = isActive() ? numberChallenges(attempt.problems ?? [], false)
+    : contest ? numberChallenges(eventProblems(contest, catalog.problems), false) : [];
 
   find('#contest-title').textContent = contest?.name || (catalogFailed ? 'Catalog unavailable' : 'No published contests');
   const canPickEvent = !isActive() && catalog.events.length > 1;
-  find('#contest-title').hidden = canPickEvent;
   eventPicker.hidden = !canPickEvent;
   standingsPickerField.hidden = !canPickEvent;
   const eventOptions = catalog.events.map(event => '<option value="' + html(event.id) + '">' + html(event.title) + '</option>').join('');
@@ -113,8 +126,7 @@ function eventPhase(event) {
 
 function dateRange(event) {
   if (!event?.startsAt) return '';
-  const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  return format.formatRange(new Date(event.startsAt), new Date(event.endsAt));
+  return battleDate.formatRange(event.startsAt, event.endsAt);
 }
 
 function updateEventPhase() {
@@ -127,6 +139,103 @@ function updateEventPhase() {
   const schedule = dateRange(contest);
   window.textContent = schedule;
   window.hidden = !schedule;
+}
+
+function upcomingBattles() {
+  return catalog.events.filter(event => eventPhase(event) === 'Upcoming')
+    .sort((left, right) => left.startsAt - right.startsAt);
+}
+
+function renderBattleSchedule() {
+  const upcoming = upcomingBattles();
+  nextBattleStart = upcoming[0]?.startsAt ?? Infinity;
+  const battles = upcoming.slice(0, 3).map(event => `
+    <article class="upcoming-battle">
+      <span class="upcoming-tag">Scheduled</span>
+      <div><h3>${html(event.title)}</h3><p>${html(battleDate.format(event.startsAt))} • ${event.durationMinutes} min</p></div>
+      <span class="upcoming-size">${event.problemCount} problems</span>
+      <button class="button secondary" type="button" data-action="select-battle" data-event="${html(event.id)}" ${isActive() ? 'disabled' : ''}>View Battle</button>
+    </article>`);
+  const emptySchedule = catalogFailed ? 'The battle schedule is unavailable.' : 'No upcoming battles are scheduled.';
+  find('#upcoming-battles').innerHTML = battles.join('') || `<p class="dashboard-empty">${emptySchedule}</p>`;
+
+  const phase = eventPhase(contest);
+  const wire = [];
+  if (phase === 'Live') wire.push(`${contest.name} is live`);
+  if (phase === 'Open') wire.push(`${contest.name} is open for entries`);
+  if (upcoming.length) wire.push(`Next battle: ${upcoming[0].title}`);
+  if (catalog.problems.length) wire.push(`${formatNumber.format(catalog.problems.length)} problems in Practice Grounds`);
+  find('#arena-wire').textContent = catalogFailed ? 'Arena updates are unavailable.' : wire.join(' • ') || 'No arena updates yet.';
+
+  find('#battle-note').textContent = {
+    Live: 'Time remaining in this battle', Upcoming: 'Battle starts in',
+    Open: 'Open for entries • No scheduled closing time', Ended: 'This battle has ended.'
+  }[phase] ?? (catalogFailed ? 'Could not load published contests.' : 'New battles appear here when they are published.');
+}
+
+function renderBattleCountdown() {
+  const phase = eventPhase(contest);
+  const target = phase === 'Upcoming' ? contest.startsAt : phase === 'Live' ? contest.endsAt : null;
+  countdown.hidden = target == null;
+  if (target == null) return;
+  const seconds = Math.max(0, Math.ceil((target - service.now()) / 1000));
+  const values = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  for (const [index, digit] of clockDigits.entries()) digit.textContent = String(values[index]).padStart(2, '0');
+}
+
+function renderPracticePreview() {
+  const { accepted } = service.getProgress();
+  const visible = catalog.problems.filter(problem => practiceFilter === 'all' || problem.difficulty.toLowerCase() === practiceFilter);
+  const rows = visible.slice(0, 4).map(problem => `
+    <li><a href="#solve/${html(problem.id)}">
+      <span class="practice-state${accepted[problem.id] ? ' solved' : ''}" aria-hidden="true">${accepted[problem.id] ? icon('check') : ''}</span>
+      <span class="sr-only">${accepted[problem.id] ? 'Solved' : 'Unsolved'}</span>
+      <span class="practice-name"><strong>${html(problem.title)}</strong><small>${html(problem.tags.join(' • '))}</small></span>
+      ${difficulty(problem)}<span class="practice-points">${problem.points} pts</span>
+      <span class="practice-arrow">${icon('chevron-right')}</span>
+    </a></li>`);
+  const empty = catalogFailed ? 'The practice catalog is unavailable.' : 'No practice problems match this filter.';
+  find('#practice-preview-rows').innerHTML = rows.join('') || `<li class="dashboard-empty">${empty}</li>`;
+}
+
+function renderWarpath() {
+  const { accepted } = service.getProgress();
+  const solved = catalog.problems.filter(problem => Object.hasOwn(accepted, problem.id)).length;
+  const days = new Set(Object.values(accepted).filter(entry => Number.isFinite(entry.acceptedAt))
+    .map(entry => dayKey(new Date(entry.acceptedAt))));
+  const today = new Date();
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - (today.getDay() + 6) % 7);
+  find('#warpath-week').innerHTML = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + index);
+    const name = weekday.format(date);
+    const practiced = days.has(dayKey(date));
+    return `<li class="${practiced ? 'practiced' : ''}"><span aria-hidden="true">${html([...name][0])}<small>${practiced ? '✓' : '·'}</small></span><span class="sr-only">${html(name)}${practiced ? ' • Practiced' : ''}</span></li>`;
+  }).join('');
+  const previous = new Date(today);
+  if (!days.has(dayKey(today))) previous.setDate(today.getDate() - 1);
+  let streak = 0;
+  while (days.has(dayKey(previous))) {
+    streak += 1;
+    previous.setDate(previous.getDate() - 1);
+  }
+  find('#warpath-note').textContent = streak ? `${streak}-day streak! Keep it going with a practice problem.` : 'Solve a practice problem to start your streak.';
+  const progress = find('#warpath-progress');
+  progress.max = catalog.problems.length || 1;
+  progress.value = solved;
+  find('#warpath-count').textContent = `${formatNumber.format(solved)} / ${formatNumber.format(catalog.problems.length)} solved`;
+}
+
+function renderDashboard() {
+  const practiceCount = formatNumber.format(catalog.problems.length);
+  find('#arena-events').textContent = catalogFailed ? '—' : formatNumber.format(catalog.events.length);
+  find('#arena-practice').textContent = catalogFailed ? '—' : practiceCount;
+  find('#practice-archive-label').textContent = catalog.problems.length ? `View ${practiceCount} problems` : 'View all problems';
+  find('#practice-preview').hidden = Boolean(isActive());
+  renderBattleSchedule();
+  renderPracticePreview();
+  renderWarpath();
 }
 
 function browsableProblems() {
@@ -217,7 +326,7 @@ function renderProblems() {
       : external && codeforces.status === 'error' ? 'The Codeforces catalog is unavailable. <button class="button subtle" type="button" data-action="retry-codeforces">Retry</button>'
       : options.length ? 'No problems match your filters.'
       : catalogFailed ? 'Could not load the catalog. Refresh to try again.'
-      : route()[0] === 'arena' && contest?.startsAt ? 'Challenges are available inside the contest workspace when you join.'
+      : route()[0] === 'arena' && contest?.problemCount && eventPhase(contest) !== 'Ended' ? 'Challenges are available inside the contest workspace when you join.'
       : 'No challenges are available.') + '</td></tr>';
 
   find('#problem-count').textContent = external && codeforces.status !== 'ready' ? ''
@@ -256,6 +365,22 @@ function renderStandings() {
       <td>${person.avatar}<strong>${person.name}</strong></td>
       <td>${person.solved} / ${person.totalProblems}</td><td>${person.score}</td></tr>
   `).join('') || `<tr><td colspan="4" class="empty">${status}</td></tr>`;
+
+  const standingsName = find('#season-standings-event');
+  standingsName.textContent = contest?.name ?? '';
+  standingsName.hidden = !contest;
+  find('#arena-competitors').textContent = contest && !current.failed && !current.loading ? formatNumber.format(rows.length) : '—';
+  find('#season-standings-rows').innerHTML = rows.slice(0, 5).map((person, index) => `
+    <li class="season-rank${person.personal ? ' personal' : ''}">
+      <span class="season-rank-number">${String(index + 1).padStart(2, '0')}</span>${person.avatar}
+      <span class="season-rank-name"><strong>${person.name}</strong><small>${person.solved} / ${person.totalProblems} solved</small></span>
+      <strong class="season-score" aria-label="${person.score} points">${formatNumber.format(person.score)}</strong>
+    </li>`).join('') || `<li class="dashboard-empty">${status}</li>`;
+  const personalIndex = rows.findIndex(person => person.personal);
+  const personal = rows[personalIndex];
+  find('#season-personal').innerHTML = `<span class="personal-avatar" aria-hidden="true">You</span>
+    <p><strong>${personal ? `You • Rank #${formatNumber.format(personalIndex + 1)}` : 'Your ranking'}</strong>
+    <small>${personal ? `${formatNumber.format(personal.score)} pts • ${personal.solved} solved` : 'Enter a battle to earn a ranking.'}</small></p>${icon('bolt')}`;
 }
 
 async function refreshStandings() {
@@ -338,21 +463,24 @@ async function renderRoute(focus = false) {
   if (view === 'solve') problem = challengeList.find(item => item.id === problemId);
 
   arena.hidden = view !== 'arena';
-  problemView.hidden = view !== 'arena' && view !== 'problems';
+  problemView.hidden = view !== 'problems' && !(view === 'arena' && isActive());
   find('.catalog-picker').hidden = isActive() || view !== 'problems';
   problemView.classList.toggle('archive-only', view === 'problems');
   leaderboard.hidden = view !== 'leaderboard';
   workspace.hidden = view !== 'solve';
   resultsView.hidden = view !== 'results';
-  find('#problems-heading').textContent = view === 'arena' ? 'Problems' : 'Problem Archive';
+  find('#problems-heading').textContent = isActive() ? 'Contest Problems' : 'Problem Archive';
 
-  const nav = view === 'solve' ? 'problems' : view === 'results' ? 'arena' : view;
+  const section = ['#divisions', '#club', '#featured-battle'].includes(window.location.hash) ? find(window.location.hash) : null;
+  const nav = view === 'solve' ? 'problems' : view === 'results' ? 'arena'
+    : section && section.id !== 'featured-battle' ? section.id : view;
   for (const link of document.querySelectorAll('[data-nav]')) {
     if (link.dataset.nav === nav) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
 
-  if (view === 'arena' || view === 'problems') renderProblems();
+  if (view === 'arena') renderDashboard();
+  if (!problemView.hidden) renderProblems();
   if (view !== 'solve') void refreshStandings();
   if (view === 'results') renderResults();
 
@@ -364,7 +492,7 @@ async function renderRoute(focus = false) {
       try {
         const { mountWorkspace } = await import('./workspace.js');
         if (sequence !== routeSequence) return;
-        const neighbors = challengeList.filter(item => item.setId === problem.setId);
+        const neighbors = isActive() ? challengeList : challengeList.filter(item => item.setId === problem.setId);
         activeWorkspace = mountWorkspace(workspace, problem, neighbors, isActive() ? attempt : null, service, accepted => {
           announce(accepted.title + ' accepted.');
           if (isActive()) void refreshStandings();
@@ -377,7 +505,14 @@ async function renderRoute(focus = false) {
   }
 
   document.title = (problem?.title ? problem.title + ' · ' : '') + 'NSEC Battleground';
-  if (focus && !dialog.open) {
+  if (focusPracticeSearch && view === 'problems') {
+    focusPracticeSearch = false;
+    window.scrollTo(0, 0);
+    practiceSearch.focus({ preventScroll: true });
+  } else if (section && !dialog.open) {
+    section.scrollIntoView({ block: 'start' });
+    if (focus) section.focus({ preventScroll: true });
+  } else if (focus && !dialog.open) {
     window.scrollTo(0, 0);
     main.focus({ preventScroll: true });
   }
@@ -390,6 +525,7 @@ function refreshSession() {
   const phase = eventPhase(contest);
   button.disabled = selecting || (!attempt && (!contest || phase === 'Upcoming' || phase === 'Ended'));
   badge.classList.toggle('active', Boolean(isActive()));
+  badge.dataset.phase = phase.toLowerCase();
   if (isActive()) {
     const seconds = Math.max(0, Math.ceil((attempt.endsAt - service.now()) / 1000));
     const minutes = String(Math.floor(seconds / 60)).padStart(2, '0');
@@ -399,11 +535,12 @@ function refreshSession() {
     activeWorkspace?.updateSwitchUsage(attempt);
   } else {
     badge.classList.remove('overtime');
-    label.textContent = 'Practice mode';
+    label.textContent = phase === 'Live' ? 'Live battle' : phase === 'Open' ? 'Entries open' : 'Practice open';
     if (selectedAttempt() || (!contest && attempt)) contestButton.textContent = 'View Contest Result';
+    else if (!contest) contestButton.textContent = 'No Battle Available';
     else if (phase === 'Upcoming') contestButton.textContent = 'Contest Scheduled';
     else if (phase === 'Ended') contestButton.textContent = 'Contest Closed';
-    else contestButton.textContent = user ? 'Enter Contest' : 'Sign In to Compete';
+    else contestButton.textContent = user ? 'Join Battle Now' : 'Sign In to Compete';
   }
 }
 
@@ -513,13 +650,16 @@ async function finish(reason) {
 
 function tick() {
   if (isActive() && service.now() >= attempt.endsAt) void finish('time-limit');
+  if (find('#contest-phase').dataset.phase !== eventPhase(contest).toLowerCase() || service.now() >= nextBattleStart) renderBattleSchedule();
   updateEventPhase();
+  renderBattleCountdown();
   refreshSession();
 }
 
 function startTimer() {
   clearInterval(timer);
-  timer = isActive() || contest?.startsAt != null ? setInterval(tick, 1000) : undefined;
+  timer = isActive() || catalog.events.some(event => event.startsAt != null && eventPhase(event) !== 'Ended')
+    ? setInterval(tick, 1000) : undefined;
   tick();
 }
 
@@ -560,9 +700,23 @@ function redirectToLogin() {
 
 function showAccount() {
   find('#student-account').hidden = !user;
-  find('#student-name').textContent = user?.name ?? '';
+  find('[data-action="profile"]').hidden = !user;
   find('#account-admin').hidden = user?.role !== 'admin';
+  if (!user) return;
+  const name = user.displayName || user.name;
+  find('#student-name').textContent = name;
+  renderAvatar(find('#student-avatar'), name, user.photo);
 }
+
+const openProfile = bindProfile({
+  onSave(profile) {
+    user = { ...user, ...profile };
+    showAccount();
+    announce('Profile saved.');
+    void refreshStandings();
+  },
+  onExpired: redirectToLogin
+});
 
 async function startContest() {
   if (!contest || selecting) return;
@@ -622,6 +776,9 @@ document.addEventListener('click', event => {
   if (!button) return;
 
   switch (button.dataset.action) {
+    case 'profile':
+      if (user) openProfile(user);
+      break;
     case 'retry-codeforces':
       if (inCodeforcesArchive() && codeforces.status === 'error') {
         void loadCodeforces();
@@ -631,6 +788,26 @@ document.addEventListener('click', event => {
     case 'rules':
       if (contest) openDialog('rules', 'Contest Rules', ruleText(), dismiss);
       break;
+    case 'calendar': {
+      const upcoming = upcomingBattles();
+      const list = upcoming.map(event => `<li><strong>${html(event.title)}</strong><span>${html(battleDate.format(event.startsAt))} • ${event.durationMinutes} min</span></li>`);
+      const empty = catalogFailed ? 'The battle schedule is unavailable.' : 'No upcoming battles are scheduled.';
+      openDialog('calendar', 'Battle Calendar', list.length ? `<ul class="battle-calendar">${list.join('')}</ul>` : `<p>${empty}</p>`, dismiss);
+      break;
+    }
+    case 'select-battle':
+      void selectPublishedEvent(button.dataset.event).then(() => {
+        if (window.location.hash !== '#featured-battle') navigate('#featured-battle');
+        else find('#featured-battle').scrollIntoView({ block: 'start' });
+      });
+      break;
+    case 'arena-entry': {
+      const entry = find('#contest-entry');
+      if (!entry.disabled) entry.click();
+      else if (window.location.hash !== '#featured-battle') navigate('#featured-battle');
+      else find('#featured-battle').scrollIntoView({ block: 'start' });
+      break;
+    }
     case 'contest':
       if (isActive()) resume();
       else if (selectedAttempt() || (!contest && attempt)) navigate('#results');
@@ -699,10 +876,45 @@ find('.filters').addEventListener('click', event => {
   renderProblems();
 });
 
-find('#problem-search').addEventListener('input', event => {
+practiceSearch.addEventListener('input', event => {
   search = event.target.value.trim().toLowerCase();
   problemPage = 0;
   renderProblems();
+});
+
+headerSearch.addEventListener('submit', event => {
+  event.preventDefault();
+  const query = headerSearch.querySelector('input').value.trim();
+  archiveSet = '';
+  setPicker.value = '';
+  filter = 'all';
+  for (const choice of document.querySelectorAll('[data-filter]')) {
+    choice.setAttribute('aria-pressed', String(choice.dataset.filter === 'all'));
+  }
+  search = query.toLowerCase();
+  practiceSearch.value = query;
+  problemPage = 0;
+  if (route()[0] === 'problems') {
+    renderProblems();
+    practiceSearch.focus();
+  } else {
+    focusPracticeSearch = true;
+    navigate('#problems');
+  }
+});
+
+document.addEventListener('keydown', event => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  headerSearch.querySelector('input').focus();
+});
+
+find('.practice-tabs').addEventListener('click', event => {
+  const button = event.target.closest('[data-practice-filter]');
+  if (!button || practiceFilter === button.dataset.practiceFilter) return;
+  practiceFilter = button.dataset.practiceFilter;
+  for (const choice of button.parentElement.querySelectorAll('button')) choice.setAttribute('aria-pressed', String(choice === button));
+  renderPracticePreview();
 });
 
 find('#previous-problems').addEventListener('click', () => {
@@ -734,7 +946,8 @@ document.addEventListener('visibilitychange', () => {
       showPendingDialog();
     }
     void judgeFinalDrafts();
-    if (!leaderboard.hidden || !problemView.hidden) void refreshStandings();
+    if (!arena.hidden) renderWarpath();
+    if (!arena.hidden || !leaderboard.hidden || !problemView.hidden) void refreshStandings();
   }
 });
 
@@ -742,16 +955,20 @@ window.addEventListener('storage', event => {
   if (event.key === storageKey) {
     attempt = service.getAttempt();
     if (!problemView.hidden) renderProblems();
-    if (!leaderboard.hidden || !problemView.hidden) void refreshStandings();
+    if (!arena.hidden) {
+      renderPracticePreview();
+      renderWarpath();
+    }
+    if (!arena.hidden || !leaderboard.hidden || !problemView.hidden) void refreshStandings();
   }
 });
 
 window.addEventListener('pagehide', () => { void activeWorkspace?.flush(); });
 window.addEventListener('hashchange', () => void renderRoute(true));
 
-async function changeEvent(event) {
-  if (isActive()) return;
-  eventId = event.currentTarget.value;
+async function selectPublishedEvent(nextId) {
+  if (isActive() || !catalog.events.some(event => event.id === nextId)) return;
+  eventId = nextId;
   const url = new URL(window.location.href);
   url.searchParams.set('event', eventId);
   history.replaceState(null, '', url);
@@ -762,8 +979,9 @@ async function changeEvent(event) {
   }
 }
 
-eventPicker.addEventListener('change', changeEvent);
-standingsPicker.addEventListener('change', changeEvent);
+for (const picker of [eventPicker, standingsPicker]) {
+  picker.addEventListener('change', () => void selectPublishedEvent(picker.value));
+}
 
 setPicker.addEventListener('change', () => {
   archiveSet = setPicker.value;

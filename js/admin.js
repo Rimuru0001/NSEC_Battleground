@@ -1,5 +1,6 @@
 import { escapeHtml as html } from './ui.js';
 import { requestJson } from './service.js';
+import { eventProblems } from './event-problems.js';
 
 const find = selector => document.querySelector(selector);
 const adminPanel = find('#admin-panel');
@@ -111,13 +112,15 @@ function render() {
   }
   find('#add-item').textContent = 'Add ' + sectionNames[section];
   find('#import-sets').hidden = section === 'events';
-  find('#admin-detail-heading').textContent = section === 'sets' ? 'Challenges' : 'Problem Set';
+  find('#admin-detail-heading').textContent = section === 'events' ? 'Default Problem Set'
+    : section === 'sets' ? 'Challenges' : 'Problem Set';
   find('#admin-items').innerHTML = catalog[section].map(item => {
     const set = catalog.sets.find(entry => entry.id === item.setId);
     const detail = section === 'sets'
       ? catalog.problems.filter(problem => problem.setId === item.id).length
       : set?.title ?? '—';
-    const meta = section === 'events' ? publication(item) + item.durationMinutes + ' min' + eventSchedule(item)
+    const meta = section === 'events' ? publication(item) + item.durationMinutes + ' min · ' +
+      eventProblems(item, catalog.problems).length + ' problems' + eventSchedule(item)
       : section === 'sets' ? publication(item) : html(item.difficulty) + ' · ' + item.points + ' pts';
     return `<tr>
       <td>${html(item.title)}</td><td>${html(detail)}</td><td>${meta}</td>
@@ -144,6 +147,107 @@ function select(name, title, choices, current) {
   ).join('')}</select></label>`;
 }
 
+function eventChallengeFields() {
+  return `<div class="wide event-challenges">
+    <label class="check-label"><input type="checkbox" name="customChallenges">Customize event challenges and points</label>
+    <fieldset id="event-challenges" hidden disabled>
+      <legend class="sr-only">Event challenges</legend>
+      <p class="admin-hint">Add challenges from any problem set. Changes apply to new attempts.</p>
+      <label class="event-challenge-search">Search available challenges
+        <input id="event-challenge-search" type="search" placeholder="Challenge or problem set name">
+      </label>
+      <div class="event-challenge-picker">
+        <label>Available challenges <select id="event-challenge-picker"></select></label>
+        <button id="add-event-challenge" class="button secondary" type="button" disabled>Add Challenge</button>
+      </div>
+      <p id="event-challenges-count" class="admin-hint" role="status"></p>
+      <div id="event-challenges-list"></div>
+    </fieldset>
+  </div>`;
+}
+
+function readEventChallengeRows() {
+  return Array.from(find('#event-challenges-list').querySelectorAll('[data-event-problem]'), row => ({
+    problemId: row.dataset.eventProblem,
+    points: row.querySelector('[type=number]').valueAsNumber
+  }));
+}
+
+function setupEventChallenges(item) {
+  const { customChallenges, setId } = editForm.elements;
+  const panel = find('#event-challenges');
+  const list = find('#event-challenges-list');
+  const search = find('#event-challenge-search');
+  const picker = find('#event-challenge-picker');
+  const add = find('#add-event-challenge');
+  const count = find('#event-challenges-count');
+  const { sets, problems } = state.catalog;
+  const byId = new Map(problems.map(problem => [problem.id, problem]));
+  const setTitles = new Map(sets.map(set => [set.id, set.title]));
+  let initialized = false;
+  customChallenges.checked = Boolean(item.challenges);
+
+  function challengeRow(problem) {
+    const title = html(problem.title);
+    return `<div class="event-challenge-row" data-event-problem="${html(problem.id)}">
+      <div class="event-challenge-title">${title}<small>${html(setTitles.get(problem.setId))}</small></div>
+      <label>Points<input type="number" min="1" max="10000" step="1" required aria-label="Points for ${title}"
+        value="${html(problem.points)}"></label>
+      <button class="button subtle" type="button" data-remove-event-challenge aria-label="Remove ${title}">Remove</button>
+    </div>`;
+  }
+
+  function updatePicker() {
+    const selected = new Set(Array.from(list.children, row => row.dataset.eventProblem));
+    const selectedOption = picker.value;
+    const query = search.value.trim().toLowerCase();
+    const choices = new Map();
+    for (const problem of problems) {
+      if (selected.has(problem.id) || ![problem.title, setTitles.get(problem.setId)].some(text => text.toLowerCase().includes(query))) continue;
+      const options = choices.get(problem.setId) ?? [];
+      options.push(`<option value="${html(problem.id)}">${html(problem.title)}</option>`);
+      choices.set(problem.setId, options);
+    }
+    picker.innerHTML = `<option value="">${choices.size ? 'Choose a challenge' : 'No available challenges match'}</option>` +
+      [...choices].map(([id, options]) => `<optgroup label="${html(setTitles.get(id))}">${options.join('')}</optgroup>`).join('');
+    picker.value = [...picker.options].some(option => option.value === selectedOption) ? selectedOption : '';
+    picker.disabled = !choices.size;
+    add.disabled = !picker.value;
+    count.textContent = selected.size + (selected.size === 1 ? ' challenge selected' : ' challenges selected');
+  }
+
+  function toggleRows() {
+    panel.hidden = panel.disabled = !customChallenges.checked;
+    if (customChallenges.checked && !initialized) {
+      list.innerHTML = eventProblems({ ...item, setId: setId.value }, problems).map(challengeRow).join('');
+      updatePicker();
+      initialized = true;
+    }
+  }
+
+  customChallenges.addEventListener('change', toggleRows);
+  search.addEventListener('input', updatePicker);
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.preventDefault();
+  });
+  picker.addEventListener('change', () => { add.disabled = !picker.value; });
+  add.addEventListener('click', () => {
+    list.insertAdjacentHTML('beforeend', challengeRow(byId.get(picker.value)));
+    updatePicker();
+    (picker.disabled ? search : picker).focus();
+  });
+  list.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove-event-challenge]');
+    if (!remove) return;
+    const row = remove.closest('[data-event-problem]');
+    const adjacent = row.nextElementSibling ?? row.previousElementSibling;
+    row.remove();
+    updatePicker();
+    (adjacent?.querySelector('[data-remove-event-challenge]') ?? search).focus();
+  });
+  toggleRows();
+}
+
 function edit(id, hostNow = false) {
   if (section !== 'sets' && !state.catalog.sets.length) {
     message('Create a problem set first.', '#admin-message', true);
@@ -159,16 +263,17 @@ function edit(id, hostNow = false) {
   const sectionTitle = sectionNames[section];
   find('#edit-heading').textContent = hostNow ? 'Host Event' : (id ? 'Edit ' : 'Add ') + sectionTitle;
   let fields = input('title', 'Title', item.title, 'maxlength="80" required');
-  const setPicker = () => select('setId', 'Problem set', state.catalog.sets.map(set => [set.id, set.title]), item.setId);
+  const setPicker = title => select('setId', title, state.catalog.sets.map(set => [set.id, set.title]), item.setId);
   if (section === 'events') {
-    fields += input('durationMinutes', 'Duration (minutes)', item.durationMinutes ?? 45, 'type="number" min="1" max="480" required') + setPicker();
+    fields += input('durationMinutes', 'Duration (minutes)', item.durationMinutes ?? 45, 'type="number" min="1" max="480" required') + setPicker('Default problem set');
     fields += input('startsAt', 'Opens (local time)', localInput(item.startsAt), 'type="datetime-local"');
     fields += input('endsAt', 'Closes (local time)', localInput(item.endsAt), 'type="datetime-local"');
     fields += '<p class="wide admin-hint">Leave both times blank for an always-open event. An attempt ends at its time limit or the event closing time, whichever comes first.</p>';
+    fields += eventChallengeFields();
   } else if (section === 'sets') {
     fields += textarea('description', 'Description', item.description, 'maxlength="280"');
   } else {
-    fields += setPicker();
+    fields += setPicker('Problem set');
     fields += select('difficulty', 'Difficulty', ['Easy', 'Medium', 'Hard'].map(level => [level, level]), item.difficulty);
     fields += input('points', 'Points', item.points ?? 100, 'type="number" min="1" max="10000" required');
     fields += input('signature', 'Function signature', item.signature ?? 'solve(input)', 'maxlength="110" required');
@@ -185,6 +290,7 @@ function edit(id, hostNow = false) {
     fields += `<label class="check-label wide"><input type="checkbox" name="published" ${item.published ? 'checked' : ''}>Publish on the arena</label>`;
   }
   find('#edit-fields').innerHTML = fields;
+  if (section === 'events') setupEventChallenges(item);
   message('', '#edit-error');
   editDialog.showModal();
   editForm.elements.title.focus();
@@ -200,8 +306,9 @@ function getFields() {
     if ((startsAt === null) !== (endsAt === null) || (startsAt !== null && !(endsAt > startsAt))) {
       throw new Error('Set both event times, with the closing time after the opening time.');
     }
+    const challenges = data.has('customChallenges') ? readEventChallengeRows() : undefined;
     return { ...result, setId: data.get('setId'), durationMinutes: Number(data.get('durationMinutes')),
-      published: data.has('published'), startsAt, endsAt };
+      published: data.has('published'), startsAt, endsAt, ...(challenges && { challenges }) };
   }
   if (section === 'sets') return { ...result, description: data.get('description'), published: data.has('published') };
   for (const field of ['setId', 'difficulty', 'signature', 'description', 'input', 'output', 'constraints']) {
