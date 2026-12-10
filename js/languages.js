@@ -1,8 +1,8 @@
 export const defaultLanguage = 'javascript';
 
 export const languageChoices = {
-  javascript: { name: 'JavaScript' },
-  python: { name: 'Python 3' },
+  javascript: { name: 'JavaScript', file: 'solution.js' },
+  python: { name: 'Python 3', file: 'solution.py' },
   cpp: { name: 'C++', runtime: 'c++', file: 'main.cpp' },
   c: { name: 'C', runtime: 'c', file: 'main.c' },
   csharp: { name: 'C#', runtime: 'csharp.net', file: 'Main.cs' },
@@ -28,7 +28,7 @@ export function draftLanguage(state, problemId) {
 
 export function draftSource(state, problemId, language) {
   return language === draftLanguage(state, problemId)
-    ? state?.drafts[problemId]
+    ? state?.drafts?.[problemId]
     : state?.alternateDrafts?.[problemId]?.[language];
 }
 

@@ -128,7 +128,10 @@
             <h2 id="problems-heading">Problems</h2>
           </div>
           <div class="problem-card">
-            <div class="catalog-picker" hidden><label for="set-picker">Problem set</label><select id="set-picker" class="catalog-select"></select></div>
+            <div class="catalog-picker" hidden>
+              <label for="set-picker">Problem set</label><select id="set-picker" class="catalog-select"></select>
+              <a id="codeforces-link" class="challenge-link" href="https://codeforces.com/problemset" target="_blank" rel="noopener noreferrer" hidden>Codeforces problemset ↗</a>
+            </div>
             <div class="filters">
               <div class="filter-tabs" role="group" aria-label="Difficulty">
                 <button data-filter="all" aria-pressed="true">All</button>
@@ -140,11 +143,17 @@
             </div>
             <div class="table-scroll">
               <table class="problems-table">
-                <thead><tr><th scope="col" class="problem-status">Status</th><th scope="col">Challenge</th><th scope="col">Difficulty</th><th scope="col" class="points">Points</th></tr></thead>
+                <thead><tr><th scope="col" class="problem-status" id="problem-status-heading">Status</th><th scope="col">Challenge</th><th scope="col">Difficulty</th><th scope="col" class="points" id="problem-points-heading">Points</th></tr></thead>
                 <tbody id="problem-rows"></tbody>
               </table>
             </div>
-            <p class="table-count" id="problem-count" aria-live="polite"></p>
+            <div class="problem-table-footer">
+              <p class="table-count" id="problem-count" aria-live="polite"></p>
+              <nav id="problem-pages" aria-label="Problem pages" hidden>
+                <button class="button subtle" id="previous-problems" type="button">Previous</button>
+                <button class="button subtle" id="next-problems" type="button">Next</button>
+              </nav>
+            </div>
           </div>
         </div>
         <aside class="arena-sidebar" aria-label="Contest information">

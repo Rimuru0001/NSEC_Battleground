@@ -5,7 +5,9 @@ const find = selector => document.querySelector(selector);
 const adminPanel = find('#admin-panel');
 const editDialog = find('#edit-dialog');
 const deleteDialog = find('#delete-dialog');
+const importDialog = find('#import-dialog');
 const editForm = find('#edit-form');
+const importForm = find('#import-form');
 const addAdminForm = find('#add-admin-form');
 const accountsPanel = find('#admin-accounts');
 const accountList = find('#admin-account-list');
@@ -108,6 +110,7 @@ function render() {
     tab.setAttribute('aria-pressed', String(tab.dataset.section === section));
   }
   find('#add-item').textContent = 'Add ' + sectionNames[section];
+  find('#import-sets').hidden = section === 'events';
   find('#admin-detail-heading').textContent = section === 'sets' ? 'Challenges' : 'Problem Set';
   find('#admin-items').innerHTML = catalog[section].map(item => {
     const set = catalog.sets.find(entry => entry.id === item.setId);
@@ -210,6 +213,8 @@ function getFields() {
     try { result[field] = JSON.parse(data.get(field)); }
     catch { throw new Error(field === 'samples' ? 'Sample tests must be valid JSON.' : 'Additional tests must be valid JSON.'); }
   }
+  const source = state.catalog.problems.find(problem => problem.id === activeId)?.source;
+  if (source) result.source = source;
   return result;
 }
 
@@ -228,6 +233,46 @@ async function update(catalog, success, button, errorTarget, dialog) {
     button.disabled = false;
   }
 }
+
+find('#import-sets').addEventListener('click', () => {
+  importForm.reset();
+  message('', '#import-error');
+  importDialog.showModal();
+});
+
+importForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = find('#confirm-import');
+  if (button.disabled) return;
+  button.disabled = true;
+  message('', '#import-error');
+  try {
+    const file = importForm.elements.manifest.files[0];
+    if (file.size > 2_000_000) throw new Error('Choose a JSON file under 2 MB.');
+    const text = await file.text();
+    if (!importDialog.open || importForm.elements.manifest.files[0] !== file) return;
+    let manifest;
+    try { manifest = JSON.parse(text); }
+    catch { throw new Error('Choose a file containing valid JSON.'); }
+    if (!Array.isArray(manifest?.sets) || !Array.isArray(manifest?.problems) ||
+        manifest.sets.length + manifest.problems.length === 0) {
+      throw new Error('Include sets and problems arrays with at least one item to import.');
+    }
+    const catalog = {
+      ...state.catalog,
+      sets: [...state.catalog.sets, ...manifest.sets],
+      problems: [...state.catalog.problems, ...manifest.problems]
+    };
+    const setCount = manifest.sets.length;
+    const problemCount = manifest.problems.length;
+    const summary = `Imported ${setCount} problem ${setCount === 1 ? 'set' : 'sets'} and ${problemCount} ${problemCount === 1 ? 'challenge' : 'challenges'}.`;
+    await update(catalog, summary, button, '#import-error', importDialog);
+  } catch (error) {
+    message(error.message, '#import-error', true);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 editForm.addEventListener('submit', event => {
   event.preventDefault();

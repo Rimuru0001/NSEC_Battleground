@@ -52,7 +52,10 @@
     <section id="admin-panel" hidden aria-labelledby="admin-heading">
       <div class="page-heading admin-page-heading">
         <div><h1 id="admin-heading">Arena Administration</h1><p>Schedule contests and manage problem sets and challenges.</p></div>
-        <button class="button primary" id="add-item">Add Event</button>
+        <div class="admin-actions">
+          <button class="button secondary" id="import-sets" type="button" hidden>Import JSON</button>
+          <button class="button primary" id="add-item" type="button">Add Event</button>
+        </div>
       </div>
       <div class="problem-card">
         <nav class="admin-tabs" aria-label="Manage content">
@@ -98,6 +101,20 @@
       <div class="dialog-actions">
         <button type="button" class="button secondary" data-close="edit-dialog">Cancel</button>
         <button class="button primary" id="save-item">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="import-dialog" aria-labelledby="import-heading">
+    <h2 id="import-heading">Import problem sets</h2>
+    <form class="admin-form" id="import-form">
+      <label>Problem set JSON file
+        <input type="file" name="manifest" accept=".json,application/json" required>
+        <small>Include a sets array and a problems array. Each challenge needs a sample test.</small>
+      </label>
+      <p id="import-error" class="admin-message" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close="import-dialog">Cancel</button>
+        <button class="button primary" id="confirm-import" type="submit">Import</button>
       </div>
     </form>
   </dialog>

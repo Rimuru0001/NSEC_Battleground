@@ -44,6 +44,10 @@ let archiveSet;
 let catalogFailed = false;
 let standings = { rows: [] };
 let standingsSequence = 0;
+const codeforcesOption = 'external:codeforces';
+const problemsPerPage = 30;
+let problemPage = 0;
+let codeforces = { problems: [], status: 'idle' };
 
 const eventPicker = find('#event-picker');
 const standingsPicker = find('#standings-picker');
@@ -51,7 +55,12 @@ const standingsPickerField = find('#standings-picker-field');
 const setPicker = find('#set-picker');
 
 function numberChallenges(list) {
-  return list.map((problem, index) => ({ ...problem, letter: problem.letter ?? (index < 26 ? String.fromCharCode(65 + index) : String(index + 1)) }));
+  const setPositions = new Map();
+  return list.map(problem => {
+    const index = setPositions.get(problem.setId) ?? 0;
+    setPositions.set(problem.setId, index + 1);
+    return { ...problem, letter: problem.letter ?? (index < 26 ? String.fromCharCode(65 + index) : String(index + 1)) };
+  });
 }
 
 function attemptEvent(entry) {
@@ -82,7 +91,8 @@ function syncSelection() {
   find('#contest-size').parentElement.hidden = !contest;
   find('[data-action="rules"]').disabled = !contest;
   setPicker.innerHTML = '<option value="">All problem sets</option>' + catalog.sets.filter(set => set.practiceAvailable !== false).map(set =>
-    '<option value="' + html(set.id) + '">' + html(set.title) + '</option>').join('');
+    '<option value="' + html(set.id) + '">' + html(set.title) + '</option>').join('') +
+    `<option value="${codeforcesOption}">Codeforces</option>`;
   setPicker.value = archiveSet ?? '';
   updateEventPhase();
 }
@@ -150,32 +160,72 @@ function announce(text) {
   find('#announcement').textContent = text;
 }
 
+function inCodeforcesArchive() {
+  return !isActive() && route()[0] === 'problems' && archiveSet === codeforcesOption;
+}
+
+async function loadCodeforces() {
+  codeforces.status = 'loading';
+  try {
+    const { problems } = await requestJson('/api/codeforces');
+    codeforces = { status: 'ready', problems: problems.map(problem => ({
+      ...problem, letter: problem.contestId + problem.index,
+      difficulty: problem.rating == null ? 'Unrated' : problem.rating < 1400 ? 'Easy' : problem.rating < 1900 ? 'Medium' : 'Hard'
+    })) };
+  } catch {
+    codeforces.status = 'error';
+  }
+  if (inCodeforcesArchive()) renderProblems();
+}
+
 function renderProblems() {
+  const external = inCodeforcesArchive();
+  if (external && codeforces.status === 'idle') void loadCodeforces();
   const progress = service.getProgress(isActive() ? attempt.id : undefined);
-  const options = browsableProblems();
+  const options = external ? codeforces.problems : browsableProblems();
   const visible = options.filter(problem => {
     const matchesDifficulty = filter === 'all' || problem.difficulty.toLowerCase() === filter;
     const words = [problem.title, problem.letter, ...problem.tags].join(' ').toLowerCase();
     return matchesDifficulty && words.includes(search);
   });
+  const lastPage = Math.max(0, Math.ceil(visible.length / problemsPerPage) - 1);
+  problemPage = Math.min(problemPage, lastPage);
+  const start = problemPage * problemsPerPage;
+  const page = visible.slice(start, start + problemsPerPage);
 
-  find('#problem-rows').innerHTML = visible.map(problem => {
+  find('#codeforces-link').hidden = !external;
+  find('#problem-status-heading').hidden = external;
+  find('#problem-points-heading').textContent = external ? 'Rating' : 'Points';
+
+  find('#problem-rows').innerHTML = page.map(problem => {
     const solved = progress?.accepted[problem.id];
+    const href = external ? `https://codeforces.com/problemset/problem/${problem.contestId}/${problem.index}` : '#solve/' + problem.id;
+    const tags = external ? [problem.letter, ...problem.tags] : problem.tags;
     return `
       <tr>
-        <td class="problem-status">
+        ${external ? '' : `<td class="problem-status">
           <span class="problem-state ${solved ? 'solved' : 'unsolved'}" aria-hidden="true">${solved ? icon('check') : ''}</span>
           <span class="sr-only">${solved ? 'Solved' : 'Unsolved'}</span>
-        </td>
-        <td><a class="challenge-link" href="#solve/${problem.id}">${html(problem.title)}</a><span class="problem-tags">${html(problem.tags.join(' · '))}</span></td>
+        </td>`}
+        <td><a class="challenge-link" href="${html(href)}" ${external ? 'target="_blank" rel="noopener noreferrer"' : ''}>${html(problem.title)}</a><span class="problem-tags">${html(tags.join(' · '))}</span></td>
         <td>${difficulty(problem)}</td>
-        <td class="points">${problem.points}</td>
+        <td class="points">${external ? problem.rating ?? '—' : problem.points}</td>
       </tr>
     `;
-  }).join('') || '<tr><td class="empty" colspan="4">' +
-    (catalogFailed ? 'Could not load the catalog. Refresh to try again.' : options.length ? 'No problems match your filters.' : route()[0] === 'arena' && contest?.startsAt ? 'Challenges are available inside the contest workspace when you join.' : 'No challenges are available.') + '</td></tr>';
+  }).join('') || `<tr><td class="empty" colspan="${external ? 3 : 4}">` +
+    (external && codeforces.status === 'loading' ? 'Loading Codeforces problems…'
+      : external && codeforces.status === 'error' ? 'The Codeforces catalog is unavailable. <button class="button subtle" type="button" data-action="retry-codeforces">Retry</button>'
+      : options.length ? 'No problems match your filters.'
+      : catalogFailed ? 'Could not load the catalog. Refresh to try again.'
+      : route()[0] === 'arena' && contest?.startsAt ? 'Challenges are available inside the contest workspace when you join.'
+      : 'No challenges are available.') + '</td></tr>';
 
-  find('#problem-count').textContent = `Showing ${visible.length} of ${options.length} problems`;
+  find('#problem-count').textContent = external && codeforces.status !== 'ready' ? ''
+    : lastPage ? `Showing ${start + 1}–${start + page.length} of ${visible.length} matching problems`
+    : `Showing ${visible.length} of ${options.length} problems`;
+  find('#problem-pages').hidden = lastPage === 0;
+  find('#previous-problems').disabled = problemPage === 0;
+  find('#next-problems').disabled = problemPage === lastPage;
 }
 
 function renderStandings() {
@@ -289,7 +339,7 @@ async function renderRoute(focus = false) {
 
   arena.hidden = view !== 'arena';
   problemView.hidden = view !== 'arena' && view !== 'problems';
-  find('.catalog-picker').hidden = isActive() || view !== 'problems' || catalog.sets.length < 2;
+  find('.catalog-picker').hidden = isActive() || view !== 'problems';
   problemView.classList.toggle('archive-only', view === 'problems');
   leaderboard.hidden = view !== 'leaderboard';
   workspace.hidden = view !== 'solve';
@@ -314,7 +364,8 @@ async function renderRoute(focus = false) {
       try {
         const { mountWorkspace } = await import('./workspace.js');
         if (sequence !== routeSequence) return;
-        activeWorkspace = mountWorkspace(workspace, problem, challengeList, isActive() ? attempt : null, service, accepted => {
+        const neighbors = challengeList.filter(item => item.setId === problem.setId);
+        activeWorkspace = mountWorkspace(workspace, problem, neighbors, isActive() ? attempt : null, service, accepted => {
           announce(accepted.title + ' accepted.');
           if (isActive()) void refreshStandings();
         });
@@ -571,6 +622,12 @@ document.addEventListener('click', event => {
   if (!button) return;
 
   switch (button.dataset.action) {
+    case 'retry-codeforces':
+      if (inCodeforcesArchive() && codeforces.status === 'error') {
+        void loadCodeforces();
+        renderProblems();
+      }
+      break;
     case 'rules':
       if (contest) openDialog('rules', 'Contest Rules', ruleText(), dismiss);
       break;
@@ -635,6 +692,7 @@ find('.filters').addEventListener('click', event => {
   const button = event.target.closest('[data-filter]');
   if (!button || filter === button.dataset.filter) return;
   filter = button.dataset.filter;
+  problemPage = 0;
   for (const choice of document.querySelectorAll('[data-filter]')) {
     choice.setAttribute('aria-pressed', String(choice === button));
   }
@@ -643,6 +701,16 @@ find('.filters').addEventListener('click', event => {
 
 find('#problem-search').addEventListener('input', event => {
   search = event.target.value.trim().toLowerCase();
+  problemPage = 0;
+  renderProblems();
+});
+
+find('#previous-problems').addEventListener('click', () => {
+  problemPage = Math.max(0, problemPage - 1);
+  renderProblems();
+});
+find('#next-problems').addEventListener('click', () => {
+  problemPage += 1;
   renderProblems();
 });
 
@@ -699,6 +767,7 @@ standingsPicker.addEventListener('change', changeEvent);
 
 setPicker.addEventListener('change', () => {
   archiveSet = setPicker.value;
+  problemPage = 0;
   renderProblems();
 });
 

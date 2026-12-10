@@ -1,4 +1,4 @@
-import { defaultLanguage, draftLanguage, draftSource, updateDraft } from './languages.js';
+import { defaultLanguage, draftLanguage, draftSource, languageChoices, updateDraft } from './languages.js';
 
 export const storageKey = 'nsec-battleground-v1';
 
@@ -33,7 +33,7 @@ export function createArenaService(browserStorage) {
         const saved = browserStorage.getItem(storageKey);
         if (saved) {
           const data = JSON.parse(saved);
-          memory = { practice: data.practice ?? memory.practice, grades: data.grades ?? {} };
+          memory = { practice: data.practice ?? memory.practice, grades: data.grades ?? {}, preferredLanguage: data.preferredLanguage };
         }
       } catch {
         persistent = false;
@@ -129,6 +129,17 @@ export function createArenaService(browserStorage) {
 
     getProgress(attemptId) {
       return attemptId && attempt?.id === attemptId ? progressFor(attempt) : read().practice;
+    },
+
+    getLanguagePreference() {
+      const { preferredLanguage } = read();
+      return Object.hasOwn(languageChoices, preferredLanguage) ? preferredLanguage : defaultLanguage;
+    },
+
+    setLanguagePreference(language) {
+      const state = read();
+      state.preferredLanguage = language;
+      write(state);
     },
 
     stageDraft,
