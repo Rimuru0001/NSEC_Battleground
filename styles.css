@@ -376,7 +376,12 @@ td.points { color: var(--muted); font: 550 .85rem/1.4 var(--mono); }
   overflow: hidden;
 }
 .avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.rank-name { overflow: hidden; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
+.rank-name { min-width: 0; }
+.rank-name strong, .rank-name small { display: block; overflow-wrap: anywhere; }
+.rank-name strong { font-weight: 650; }
+.rank-name small { color: var(--muted); font-size: .75rem; }
+.rank-profile { display: flex; align-items: center; gap: 8px; }
+.rank-profile .avatar { flex: none; }
 .standings-link {
   display: flex;
   align-items: center;
@@ -414,7 +419,6 @@ td.points { color: var(--muted); font: 550 .85rem/1.4 var(--mono); }
 .leaderboard-table td, .leaderboard-table th { padding: 13px 18px; }
 .leaderboard-table td:last-child, #leaderboard-view td:first-child { font-family: var(--mono); }
 .leaderboard-table tr:last-child td { border-bottom: 0; }
-.leaderboard-table .avatar { margin-right: 8px; }
 #leaderboard-view td:nth-child(2) { overflow-wrap: anywhere; }
 .leaderboard-table .personal { background: var(--accent-surface); }
 .leaderboard-table .personal td:first-child { color: var(--accent); }
@@ -720,9 +724,7 @@ dialog p + p { margin-top: 9px; }
 [data-rank-moved] { animation: rank-moved .48s ease-out; }
 @keyframes rank-moved { from { background: var(--accent-surface); transform: translateY(3px); } }
 .season-rank:first-child .season-rank-number { color: var(--accent); }
-.season-rank-name strong, .season-rank-name small { display: block; overflow-wrap: anywhere; }
-.season-rank-name strong { font-size: .85rem; }
-.season-rank-name small { color: var(--dim); font-size: .75rem; }
+.season-rank .rank-name strong { font-size: .85rem; }
 .season-personal { display: flex; align-items: center; gap: 11px; margin: 13px 0 11px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-inset); }
 .personal-avatar { display: grid; flex: none; width: 32px; height: 32px; place-items: center; border-radius: 50%; background: var(--accent-surface); color: var(--accent); }
 .season-personal strong, .season-personal small { display: block; }

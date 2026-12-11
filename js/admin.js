@@ -8,6 +8,8 @@ const editDialog = find('#edit-dialog');
 const deleteDialog = find('#delete-dialog');
 const importDialog = find('#import-dialog');
 const editForm = find('#edit-form');
+const setChallengeDialog = find('#set-challenge-dialog');
+const setChallengeForm = find('#set-challenge-form');
 const importForm = find('#import-form');
 const addAdminForm = find('#add-admin-form');
 const accountsPanel = find('#admin-accounts');
@@ -17,6 +19,10 @@ let section = 'events';
 let activeId;
 let deletingId;
 let state;
+let setChallenges;
+let editingChallenge;
+let editingEventStart;
+const scheduleFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const api = (path, method = 'GET', body) => requestJson('/api/admin/' + path, { method, body });
 
 function message(text, target = '#admin-message', error = false) {
@@ -101,8 +107,35 @@ function localInput(time) {
 
 function eventSchedule(item) {
   if (!item.startsAt) return '';
-  const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  return '<small class="event-time">' + html(format.formatRange(new Date(item.startsAt), new Date(item.endsAt))) + '</small>';
+  return '<small class="event-time">' + html(scheduleFormat.formatRange(item.startsAt, item.endsAt)) + '</small>';
+}
+
+function readEventSchedule() {
+  const { startsAt, durationMinutes } = editForm.elements;
+  const opens = startsAt.value === localInput(editingEventStart) ? editingEventStart ?? null
+    : startsAt.value ? new Date(startsAt.value).getTime() : null;
+  return { startsAt: opens, durationMinutes: durationMinutes.valueAsNumber };
+}
+
+function setupEventSchedule(previous) {
+  const preview = find('#event-close-preview');
+  function showClosingTime() {
+    const { startsAt, durationMinutes } = readEventSchedule();
+    if (startsAt === null) {
+      preview.textContent = 'Always open. Each attempt uses the time limit above.';
+      return;
+    }
+    if (!editForm.elements.durationMinutes.validity.valid) {
+      preview.textContent = 'Enter a valid time limit to see the closing time.';
+      return;
+    }
+    const sameSchedule = previous?.startsAt === startsAt && previous.durationMinutes === durationMinutes;
+    const endsAt = (sameSchedule ? previous.endsAt : null) ?? startsAt + durationMinutes * 60_000;
+    preview.textContent = Number.isFinite(new Date(endsAt).getTime()) ? 'Closes ' + scheduleFormat.format(endsAt) : 'Enter a valid opening time.';
+  }
+  editForm.elements.startsAt.addEventListener('input', showClosingTime);
+  editForm.elements.durationMinutes.addEventListener('input', showClosingTime);
+  showClosingTime();
 }
 
 function render() {
@@ -137,8 +170,8 @@ function input(name, title, value, options = '') {
   return `<label>${title}<input name="${name}" value="${html(value ?? '')}" ${options}></label>`;
 }
 
-function textarea(name, title, value, options = '', hint = '') {
-  return `<label class="wide">${title}${hint ? '<small>' + hint + '</small>' : ''}<textarea name="${name}" ${options}>${html(value ?? '')}</textarea></label>`;
+function textarea(name, title, value, options = '') {
+  return `<label class="wide">${title}<textarea name="${name}" ${options}>${html(value ?? '')}</textarea></label>`;
 }
 
 function select(name, title, choices, current) {
@@ -146,6 +179,117 @@ function select(name, title, choices, current) {
     `<option value="${html(value)}" ${value === current ? 'selected' : ''}>${html(title)}</option>`
   ).join('')}</select></label>`;
 }
+
+function testCase({ args, expected } = {}) {
+  return `<fieldset class="test-case">
+    <legend class="sr-only">Test case</legend>
+    <label>Input arguments <textarea class="test-fixtures" data-test-args rows="2" placeholder="[2, 3]" required>${html(args === undefined ? '' : JSON.stringify(args))}</textarea></label>
+    <label>Expected output <input class="test-fixtures" data-test-output value="${html(expected ?? '')}" placeholder="5" required></label>
+    <button class="button subtle" type="button" data-remove-test>Remove Test</button>
+  </fieldset>`;
+}
+
+function testFields(kind, title, cases) {
+  return `<fieldset class="wide challenge-tests" data-test-kind="${kind}">
+    <legend>${title}</legend>
+    <div data-test-list>${cases.map(testCase).join('')}</div>
+    <button class="button secondary" type="button" data-add-test>Add ${kind === 'samples' ? 'Sample' : 'Additional'} Test</button>
+  </fieldset>`;
+}
+
+function challengeFields(item) {
+  return select('difficulty', 'Difficulty', ['Easy', 'Medium', 'Hard'].map(level => [level, level]), item.difficulty) +
+    input('points', 'Points', item.points ?? 100, 'type="number" min="1" max="10000" required') +
+    input('signature', 'Function signature', item.signature ?? 'solve(input)', 'maxlength="110" required') +
+    input('tags', 'Tags (comma-separated)', item.tags?.join(', '), 'maxlength="270"') +
+    textarea('description', 'Problem statement', item.description, 'maxlength="4000" required') +
+    textarea('input', 'Input format', item.input, 'maxlength="1500" required') +
+    textarea('output', 'Output format', item.output, 'maxlength="1500" required') +
+    textarea('constraints', 'Constraints', item.constraints, 'maxlength="1500" required') +
+    '<p class="wide admin-hint">Enter one JSON array of function arguments per test, such as [2, 3]. The expected output can be a number, true, or false.</p>' +
+    testFields('samples', 'Sample tests', item.samples ?? [{}]) +
+    testFields('checks', 'Additional tests', item.checks ?? []);
+}
+
+function updateTestButtons(group) {
+  const cases = group.querySelectorAll('.test-case');
+  const min = group.dataset.testKind === 'samples' ? 1 : 0;
+  for (const row of cases) row.querySelector('[data-remove-test]').disabled = cases.length <= min;
+  group.querySelector('[data-add-test]').disabled = cases.length >= 15;
+}
+
+function readTests(group) {
+  const name = group.dataset.testKind === 'samples' ? 'Sample test' : 'Additional test';
+  return Array.from(group.querySelectorAll('.test-case'), (row, index) => {
+    const label = name + ' ' + (index + 1);
+    let args, expected;
+    try { args = JSON.parse(row.querySelector('[data-test-args]').value); }
+    catch { throw new Error(label + ' needs a valid JSON array of input arguments.'); }
+    if (!Array.isArray(args) || args.length > 10 || JSON.stringify(args).length > 12000) {
+      throw new Error(label + ' needs an array of up to 10 input arguments, within 12,000 characters.');
+    }
+    try { expected = JSON.parse(row.querySelector('[data-test-output]').value); }
+    catch { throw new Error(label + ' needs a number, true, or false as its expected output.'); }
+    if (!Number.isFinite(expected) && typeof expected !== 'boolean') {
+      throw new Error(label + ' needs a finite number, true, or false as its expected output.');
+    }
+    return { args, expected };
+  });
+}
+
+function readChallenge(form, item = {}) {
+  const data = new FormData(form);
+  const result = { ...item, id: item.id ?? crypto.randomUUID() };
+  for (const field of ['title', 'difficulty', 'signature', 'description', 'input', 'output', 'constraints']) {
+    result[field] = data.get(field);
+  }
+  result.points = Number(data.get('points'));
+  result.tags = data.get('tags').split(',').map(tag => tag.trim()).filter(Boolean);
+  for (const group of form.querySelectorAll('[data-test-kind]')) result[group.dataset.testKind] = readTests(group);
+  return result;
+}
+
+function saveEntry(entries, item) {
+  const index = entries.findIndex(entry => entry.id === item.id);
+  if (index >= 0) entries[index] = item;
+  else entries.push(item);
+}
+
+function renderSetChallenges() {
+  const saved = new Set(state.catalog.problems.map(problem => problem.id));
+  find('#set-challenge-list').innerHTML = setChallenges.map(({ id, title }) => `
+    <li><span>${html(title)}</span><div class="admin-actions">
+      <button class="button subtle" type="button" data-edit-set-challenge="${html(id)}" aria-label="Edit ${html(title)}">Edit</button>
+      ${saved.has(id) ? '' : `<button class="button subtle" type="button" data-discard-set-challenge="${html(id)}" aria-label="Discard ${html(title)}">Discard</button>`}
+    </div></li>`).join('');
+  find('#set-challenge-empty').hidden = setChallenges.length > 0;
+}
+
+function editSetChallenge(id) {
+  editingChallenge = setChallenges.find(challenge => challenge.id === id);
+  const item = editingChallenge ?? {};
+  find('#set-challenge-heading').textContent = id ? 'Edit Challenge' : 'Add Challenge';
+  find('#save-set-challenge').textContent = id ? 'Update Challenge' : 'Add to Set';
+  find('#set-challenge-fields').innerHTML = input('title', 'Title', item.title, 'maxlength="80" required') + challengeFields(item);
+  setChallengeForm.querySelectorAll('[data-test-kind]').forEach(updateTestButtons);
+  message('', '#set-challenge-error');
+  setChallengeDialog.showModal();
+  setChallengeForm.elements.title.focus();
+}
+
+setChallengeForm.addEventListener('submit', event => {
+  event.preventDefault();
+  try {
+    const challenge = readChallenge(setChallengeForm, editingChallenge);
+    saveEntry(setChallenges, challenge);
+    setChallengeDialog.close();
+    renderSetChallenges();
+    const next = editingChallenge ? find(`[data-edit-set-challenge="${challenge.id}"]`) : find('#add-set-challenge');
+    next.focus();
+  } catch (error) {
+    message(error.message, '#set-challenge-error', true);
+  }
+});
 
 function eventChallengeFields() {
   return `<div class="wide event-challenges">
@@ -254,10 +398,10 @@ function edit(id, hostNow = false) {
     return;
   }
   activeId = id;
-  const item = { ...(state.catalog[section].find(entry => entry.id === id) ?? {}) };
+  const previous = state.catalog[section].find(entry => entry.id === id);
+  const item = { ...previous };
   if (hostNow) {
     item.startsAt = Date.now();
-    item.endsAt = item.startsAt + item.durationMinutes * 60_000;
     item.published = true;
   }
   const sectionTitle = sectionNames[section];
@@ -265,32 +409,43 @@ function edit(id, hostNow = false) {
   let fields = input('title', 'Title', item.title, 'maxlength="80" required');
   const setPicker = title => select('setId', title, state.catalog.sets.map(set => [set.id, set.title]), item.setId);
   if (section === 'events') {
-    fields += input('durationMinutes', 'Duration (minutes)', item.durationMinutes ?? 45, 'type="number" min="1" max="480" required') + setPicker('Default problem set');
+    editingEventStart = item.startsAt;
+    fields += input('durationMinutes', 'Time limit (minutes)', item.durationMinutes ?? 45, 'type="number" min="1" max="480" required') + setPicker('Default problem set');
     fields += input('startsAt', 'Opens (local time)', localInput(item.startsAt), 'type="datetime-local"');
-    fields += input('endsAt', 'Closes (local time)', localInput(item.endsAt), 'type="datetime-local"');
-    fields += '<p class="wide admin-hint">Leave both times blank for an always-open event. An attempt ends at its time limit or the event closing time, whichever comes first.</p>';
+    fields += '<p id="event-close-preview" class="wide admin-hint" role="status"></p>';
+    fields += '<p class="wide admin-hint">Closing time is calculated from the opening time and time limit. Schedule changes also update attempts in progress.</p>';
     fields += eventChallengeFields();
   } else if (section === 'sets') {
     fields += textarea('description', 'Description', item.description, 'maxlength="280"');
+    fields += `<fieldset class="wide set-challenges">
+      <legend>Challenges</legend>
+      <p id="set-challenge-empty" class="admin-hint">Add at least one challenge before publishing this set.</p>
+      <ul id="set-challenge-list" class="set-challenge-list"></ul>
+      <button class="button secondary" id="add-set-challenge" type="button">Add Challenge</button>
+    </fieldset>`;
   } else {
-    fields += setPicker('Problem set');
-    fields += select('difficulty', 'Difficulty', ['Easy', 'Medium', 'Hard'].map(level => [level, level]), item.difficulty);
-    fields += input('points', 'Points', item.points ?? 100, 'type="number" min="1" max="10000" required');
-    fields += input('signature', 'Function signature', item.signature ?? 'solve(input)', 'maxlength="110" required');
-    fields += input('tags', 'Tags (comma-separated)', item.tags?.join(', '), 'maxlength="270"');
-    fields += textarea('description', 'Problem statement', item.description, 'maxlength="4000" required');
-    fields += textarea('input', 'Input', item.input, 'maxlength="1500" required');
-    fields += textarea('output', 'Output', item.output, 'maxlength="1500" required');
-    fields += textarea('constraints', 'Constraints', item.constraints, 'maxlength="1500" required');
-    fields += textarea('samples', 'Sample tests', JSON.stringify(item.samples ?? [{ args: [2], expected: 4 }], null, 2),
-      'class="test-fixtures" required', 'Use a JSON array of objects with args and expected. Results can be numbers or booleans.');
-    fields += textarea('checks', 'Additional tests', JSON.stringify(item.checks ?? [], null, 2), 'class="test-fixtures" required');
+    fields += setPicker('Problem set') + challengeFields(item);
   }
   if (section !== 'problems') {
     fields += `<label class="check-label wide"><input type="checkbox" name="published" ${item.published ? 'checked' : ''}>Publish on the arena</label>`;
   }
   find('#edit-fields').innerHTML = fields;
-  if (section === 'events') setupEventChallenges(item);
+  find('#save-item').textContent = 'Save';
+  if (section === 'events') {
+    setupEventSchedule(previous);
+    setupEventChallenges(item);
+  }
+  if (section === 'sets') {
+    setChallenges = state.catalog.problems.filter(problem => problem.setId === id);
+    renderSetChallenges();
+    const { published } = editForm.elements;
+    const updateSaveLabel = () => {
+      find('#save-item').textContent = published.checked ? (item.published ? 'Save Changes' : 'Publish Set') : 'Save Draft';
+    };
+    published.addEventListener('change', updateSaveLabel);
+    updateSaveLabel();
+  }
+  editForm.querySelectorAll('[data-test-kind]').forEach(updateTestButtons);
   message('', '#edit-error');
   editDialog.showModal();
   editForm.elements.title.focus();
@@ -300,29 +455,19 @@ function getFields() {
   const data = new FormData(editForm);
   const result = { id: activeId || crypto.randomUUID(), title: data.get('title') };
   if (section === 'events') {
-    const time = field => data.get(field) ? new Date(data.get(field)).getTime() : null;
-    const startsAt = time('startsAt');
-    const endsAt = time('endsAt');
-    if ((startsAt === null) !== (endsAt === null) || (startsAt !== null && !(endsAt > startsAt))) {
-      throw new Error('Set both event times, with the closing time after the opening time.');
-    }
     const challenges = data.has('customChallenges') ? readEventChallengeRows() : undefined;
-    return { ...result, setId: data.get('setId'), durationMinutes: Number(data.get('durationMinutes')),
-      published: data.has('published'), startsAt, endsAt, ...(challenges && { challenges }) };
+    return { ...result, setId: data.get('setId'), ...readEventSchedule(),
+      published: data.has('published'), ...(challenges && { challenges }) };
   }
-  if (section === 'sets') return { ...result, description: data.get('description'), published: data.has('published') };
-  for (const field of ['setId', 'difficulty', 'signature', 'description', 'input', 'output', 'constraints']) {
-    result[field] = data.get(field);
+  if (section === 'sets') {
+    const published = data.has('published');
+    if (published && !setChallenges.length && !state.catalog.sets.some(set => set.id === activeId && set.published)) {
+      throw new Error('Add a challenge before publishing this set.');
+    }
+    return { ...result, description: data.get('description'), published };
   }
-  result.points = Number(data.get('points'));
-  result.tags = data.get('tags').split(',').map(tag => tag.trim()).filter(Boolean);
-  for (const field of ['samples', 'checks']) {
-    try { result[field] = JSON.parse(data.get(field)); }
-    catch { throw new Error(field === 'samples' ? 'Sample tests must be valid JSON.' : 'Additional tests must be valid JSON.'); }
-  }
-  const source = state.catalog.problems.find(problem => problem.id === activeId)?.source;
-  if (source) result.source = source;
-  return result;
+  const existing = state.catalog.problems.find(problem => problem.id === activeId);
+  return { ...readChallenge(editForm, { ...existing, id: result.id }), setId: data.get('setId') };
 }
 
 async function update(catalog, success, button, errorTarget, dialog) {
@@ -381,19 +526,28 @@ importForm.addEventListener('submit', async event => {
   }
 });
 
-editForm.addEventListener('submit', event => {
+editForm.addEventListener('submit', async event => {
   event.preventDefault();
+  if (editForm.inert) return;
   try {
     const item = getFields();
     const catalog = structuredClone(state.catalog);
-    const entries = catalog[section];
-    const index = entries.findIndex(entry => entry.id === item.id);
-    if (index >= 0) entries[index] = item;
-    else entries.push(item);
-    void update(catalog, sectionNames[section] + ' saved.', find('#save-item'), '#edit-error', editDialog);
+    saveEntry(catalog[section], item);
+    let success = sectionNames[section] + ' saved.';
+    if (section === 'sets') {
+      for (const challenge of setChallenges) saveEntry(catalog.problems, { ...challenge, setId: item.id });
+      success = item.published ? 'Problem set published.' : 'Problem set saved as a draft.';
+    }
+    editForm.inert = true;
+    await update(catalog, success, find('#save-item'), '#edit-error', editDialog);
   } catch (error) {
     message(error.message, '#edit-error', true);
+  } finally {
+    editForm.inert = false;
   }
+});
+editDialog.addEventListener('cancel', event => {
+  if (editForm.inert) event.preventDefault();
 });
 
 find('#delete-form').addEventListener('submit', event => {
@@ -423,7 +577,24 @@ find('#add-item').addEventListener('click', () => edit());
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
-  if (button.dataset.close) {
+  if (button.hasAttribute('data-add-test')) {
+    const group = button.closest('[data-test-kind]');
+    const list = group.querySelector('[data-test-list]');
+    list.insertAdjacentHTML('beforeend', testCase());
+    updateTestButtons(group);
+    list.lastElementChild.querySelector('[data-test-args]').focus();
+  } else if (button.hasAttribute('data-remove-test')) {
+    const group = button.closest('[data-test-kind]');
+    button.closest('.test-case').remove();
+    updateTestButtons(group);
+    group.querySelector('[data-add-test]').focus();
+  } else if (button.id === 'add-set-challenge' || button.dataset.editSetChallenge) {
+    editSetChallenge(button.dataset.editSetChallenge);
+  } else if (button.dataset.discardSetChallenge) {
+    setChallenges = setChallenges.filter(challenge => challenge.id !== button.dataset.discardSetChallenge);
+    renderSetChallenges();
+    find('#add-set-challenge').focus();
+  } else if (button.dataset.close) {
     find('#' + button.dataset.close).close();
   } else if (button.dataset.section) {
     section = button.dataset.section;

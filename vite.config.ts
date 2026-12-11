@@ -4,16 +4,22 @@ import { defineConfig, type Plugin } from 'vite';
 
 const editorPolicy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'";
 const runnerPolicy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/pyodide/v0.27.7/full/; connect-src https://cdn.jsdelivr.net/pyodide/v0.27.7/full/; worker-src blob:; frame-ancestors 'self'; sandbox allow-scripts";
+const pagePolicy = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 const backend = process.env.NSEC_BACKEND_URL ?? 'http://127.0.0.1:4173';
 const backendOrigin = new URL(backend).origin;
 
 function pages(): Plugin {
   let output: string;
   let root: string;
-  const frameHeaders = (request: { url?: string }, response: { setHeader(name: string, value: string): void }, next: () => void) => {
+  const pageHeaders = (dev: boolean) => (request: { url?: string }, response: { setHeader(name: string, value: string): void }, next: () => void) => {
     const path = request.url?.split('?')[0];
     if (path === '/editor.html') response.setHeader('Content-Security-Policy', editorPolicy);
-    if (path === '/runner.html') response.setHeader('Content-Security-Policy', runnerPolicy);
+    else if (path === '/runner.html') response.setHeader('Content-Security-Policy', runnerPolicy);
+    else if (path === '/' || /^\/(?:index\.html|(?:admin|login)(?:\/|\.html)?)$/.test(path ?? '')) {
+      const policy = dev ? pagePolicy.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'") : pagePolicy;
+      response.setHeader('Content-Security-Policy', policy);
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+    }
     next();
   };
   return {
@@ -22,8 +28,8 @@ function pages(): Plugin {
       root = config.root;
       output = resolve(root, config.build.outDir);
     },
-    configureServer(server) { server.middlewares.use(frameHeaders); },
-    configurePreviewServer(server) { server.middlewares.use(frameHeaders); },
+    configureServer(server) { server.middlewares.use(pageHeaders(true)); },
+    configurePreviewServer(server) { server.middlewares.use(pageHeaders(false)); },
     async closeBundle() {
       // The backend also imports language and challenge helpers from js/.
       const files = [

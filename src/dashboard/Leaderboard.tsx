@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { DashboardState, Rank } from './state';
 import { CardHeading, formatNumber, Icon, Skeleton, SkeletonList, Stat } from './ui';
@@ -49,8 +49,16 @@ function Position({ row, padded }: { row: Row; padded?: boolean }) {
   </>;
 }
 
-function Avatar({ name }: { name: string }) {
-  return <span className="avatar" aria-hidden="true">{initials(name)}</span>;
+function Avatar({ name, photo }: Pick<Rank, 'name' | 'photo'>) {
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  return <span className="avatar" aria-hidden="true">{photo && photo !== failedPhoto
+    ? <img src={photo} alt="" loading="lazy" onError={() => setFailedPhoto(photo)} />
+    : initials(name)}</span>;
+}
+
+function RankedName({ person, children }: { person: Rank; children?: ReactNode }) {
+  const handle = person.displayName?.trim().replace(/^@+/, '');
+  return <span className="rank-name"><strong>{person.name}</strong>{handle && <small>@{handle}</small>}{children}</span>;
 }
 
 function Empty({ state }: { state: DashboardState }) {
@@ -78,8 +86,8 @@ export function Leaderboard({ state }: { state: DashboardState }) {
         {busy ? <SkeletonList /> : rows.length ? rows.slice(0, 5).map(row => <li key={row.key}
           className={`season-rank${row.person.personal ? ' personal' : ''}`} data-rank-moved={row.moved !== 0 ? row.moved : undefined}>
           <span className="season-rank-number"><Position row={row} padded /></span>
-          <Avatar name={row.person.name} />
-          <span className="season-rank-name"><strong>{row.person.name}</strong><small>{row.person.solved} / {row.person.totalProblems} solved</small></span>
+          <Avatar name={row.person.name} photo={row.person.photo} />
+          <RankedName person={row.person}><small>{row.person.solved} / {row.person.totalProblems} solved</small></RankedName>
           <strong className="season-score" aria-label={`${row.person.score} points`}>{formatNumber.format(row.person.score)}</strong>
         </li>) : <li className="dashboard-empty"><Empty state={state} /></li>}
       </ol>
@@ -92,15 +100,15 @@ export function Leaderboard({ state }: { state: DashboardState }) {
     </section>
     {sidebar && createPortal(busy ? <SkeletonList /> : rows.length ? rows.slice(0, 3).map(row => <li key={row.key}>
       <span className={`rank-number${row.rank === 1 ? ' first' : ''}`}><Position row={row} padded /></span>
-      <Avatar name={row.person.name} />
-      <span className="rank-name">{row.person.name}</span>
+      <Avatar name={row.person.name} photo={row.person.photo} />
+      <RankedName person={row.person} />
       <span className="rank-score" aria-label={`${row.person.score} points`}>{formatNumber.format(row.person.score)}</span>
     </li>) : <li className="empty-standings"><Empty state={state} /></li>, sidebar)}
     {table && createPortal(busy
       ? Array.from({ length: 3 }, (_, index) => <tr key={index} aria-hidden="true"><td colSpan={4}><div className="skeleton-row"><Skeleton /></div></td></tr>)
       : rows.length ? rows.map(row => <tr key={row.key} className={row.person.personal ? 'personal' : undefined} data-rank-moved={row.moved !== 0 ? row.moved : undefined}>
         <td><Position row={row} /></td>
-        <td><Avatar name={row.person.name} /><strong>{row.person.name}</strong></td>
+        <td><span className="rank-profile"><Avatar name={row.person.name} photo={row.person.photo} /><RankedName person={row.person} /></span></td>
         <td>{row.person.solved} / {row.person.totalProblems}</td><td>{row.person.score}</td>
       </tr>) : <tr><td colSpan={4} className="empty"><Empty state={state} /></td></tr>, table)}
   </>;

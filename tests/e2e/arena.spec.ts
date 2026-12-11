@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import type { Rank } from '../../src/dashboard/state';
 
 const event = { id: 'campus-open', title: 'Campus Open', startsAt: null, endsAt: null, durationMinutes: 45, problemCount: 1 };
 const problem = {
@@ -22,13 +23,14 @@ interface Attempt {
   version: number;
   drafts: Record<string, string>;
   submissions: Record<string, { source: string; language: string }>;
+  accepted: Record<string, { source: string; language: string }>;
   problems: typeof problem[];
   reason?: string;
 }
 
-async function arena(page: Page, standings = [rank, other]) {
+async function arena(page: Page, standings: Rank[] = [rank, other]) {
   let attempt: Attempt | null = null;
-  const reported: string[][] = [];
+  const judged: string[] = [];
   await page.routeWebSocket('**/api/standings-live?*', socket => {
     socket.send(JSON.stringify({ eventId: event.id, rows: standings }));
   });
@@ -41,7 +43,7 @@ async function arena(page: Page, standings = [rank, other]) {
     if (path === '/api/auth/session') return route.fulfill({ json: { user: { name: 'Test Student', role: 'student' } } });
     if (path === '/api/runner') return route.fulfill({ json: { languages: [] } });
     if (path === '/api/leaderboard') {
-      if (body?.accepted) reported.push(body.accepted);
+      if (body) expect(body).not.toHaveProperty('accepted');
       return route.fulfill({ json: { standings } });
     }
     if (path === '/api/student/attempt') {
@@ -49,12 +51,21 @@ async function arena(page: Page, standings = [rank, other]) {
         attempt = {
           id: 'sample-attempt', contestId: event.id, event: { ...event, name: event.title }, startedAt: serverTime,
           finishedAt: null, endsAt: serverTime + 45 * 60_000, version: 1, problems: [problem],
-          drafts: {}, submissions: {}, tabSwitches: 0
+          drafts: {}, submissions: {}, accepted: {}, tabSwitches: 0
         };
       } else if (attempt && body) {
         const { action, draft } = body;
         if (draft) attempt.drafts[draft.problemId] = draft.source;
         if (action === 'submit') attempt.submissions[draft.problemId] = { source: draft.source, language: draft.language };
+        if (action === 'grade') {
+          expect(body).not.toHaveProperty('source');
+          const submission = attempt.submissions[body.problemId];
+          expect(submission).toBeDefined();
+          judged.push(body.problemId);
+          attempt.accepted[body.problemId] = submission;
+          attempt.version++;
+          return route.fulfill({ json: { attempt, serverTime, judgment: { passed: 2, total: 2, samples: [{ passed: true, output: '5' }] } } });
+        }
         if (action === 'finish') {
           attempt.finishedAt = serverTime;
           attempt.reason = body.reason;
@@ -66,11 +77,11 @@ async function arena(page: Page, standings = [rank, other]) {
     }
     throw new Error('Unexpected API request: ' + path);
   });
-  return { lastAttempt: () => attempt, reported };
+  return { lastAttempt: () => attempt, judged };
 }
 
 test('students can run JavaScript samples, submit a contest solution, and see their result', async ({ page }) => {
-  const { reported, lastAttempt } = await arena(page, []);
+  const { judged, lastAttempt } = await arena(page, []);
   const requests: string[] = [];
   page.on('request', request => requests.push(new URL(request.url()).pathname));
   await page.goto('/');
@@ -91,7 +102,7 @@ test('students can run JavaScript samples, submit a contest solution, and see th
   await page.keyboard.press('ControlOrMeta+Shift+Enter');
   await expect(page.locator('#code-result')).toContainText('Accepted');
   await expect(page.locator('.arena-toast')).toHaveText('Sum of numbers accepted.');
-  await expect.poll(() => reported.flat()).toContain('sum');
+  expect(judged).toEqual(['sum']);
   expect(lastAttempt()?.submissions.sum?.source).toBe(source);
 
   await page.getByRole('button', { name: 'Finish Contest' }).click();
@@ -144,6 +155,75 @@ test('rank changes arrive over a WebSocket and update the Live Wire', async ({ p
   await expect(first).toContainText('Grace Hopper');
   await expect(first.locator('.rank-up')).toHaveAttribute('aria-label', 'Moved up 1');
   await expect(page.locator('#arena-wire')).toContainText('Grace Hopper leads with 200 pts');
+});
+
+test('leaderboard rows show the photo, name and smaller display name', async ({ page }) => {
+  const photo = '/api/leaderboard/photo?event=campus-open&player=ada';
+  await arena(page, [{ ...rank, displayName: '@ada', photo }, other]);
+  await page.route('**/api/leaderboard/photo?*', route => route.fulfill({ contentType: 'image/png', body: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/2/gAAAAASUVORK5CYII=', 'base64'
+  ) }));
+  await page.goto('/');
+  const seasonRow = page.locator('.season-rank').first();
+  await expect(seasonRow.locator('.rank-name strong')).toHaveText('Ada Example');
+  await expect(seasonRow.locator('.rank-name small').first()).toHaveText('@ada');
+  await seasonRow.scrollIntoViewIfNeeded();
+  await expect.poll(() => seasonRow.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+
+  await page.getByRole('link', { name: 'Full Rankings' }).click();
+  const row = page.locator('#leaderboard-rows').getByRole('row', { name: /Ada Example/ });
+  await expect(row.locator('.rank-name small')).toHaveText('@ada');
+  await expect(row.locator('img')).toHaveAttribute('src', photo);
+  await expect(page.locator('#leaderboard-rows').getByRole('row', { name: /Grace Hopper/ }).locator('.avatar')).toHaveText('GH');
+});
+
+test('the countdown picks up a revised deadline during an attempt', async ({ page }) => {
+  const { lastAttempt } = await arena(page, []);
+  await page.clock.install();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Join Battle', exact: true }).click();
+  await page.getByRole('button', { name: 'Start Contest', exact: true }).click();
+  await expect(page.getByText(/4[45]:\d\d remaining/).first()).toBeVisible();
+
+  const active = lastAttempt()!;
+  active.event = { ...active.event, durationMinutes: 90 };
+  active.endsAt = active.startedAt + 90 * 60_000;
+  active.version++;
+  await page.clock.fastForward(11_000);
+  await expect(page.getByText(/(?:89|90):\d\d remaining/).first()).toBeVisible();
+});
+
+test('students can save and reopen their academic profile details', async ({ page }) => {
+  await arena(page, []);
+  let user = { name: 'Test Student', displayName: '', photo: null, role: 'student' };
+  await page.route('**/api/auth/session', route => route.fulfill({ json: { user } }));
+  await page.route('**/api/student/profile', async route => {
+    const profile = route.request().postDataJSON();
+    expect(profile).toMatchObject({ studentId: '0017A', stream: 'Computer Science', yearOfStudy: 2 });
+    user = { ...user, ...profile };
+    await route.fulfill({ json: { profile } });
+  });
+
+  const openProfile = async () => {
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('button', { name: /Profile settings/ }).click();
+    return page.getByRole('dialog', { name: 'Profile settings' });
+  };
+
+  await page.goto('/');
+  const profile = await openProfile();
+  await expect(profile.getByLabel('Student ID')).toHaveValue('');
+  await profile.getByLabel('Student ID').fill('0017A');
+  await profile.getByLabel('Stream', { exact: true }).fill('Computer Science');
+  await profile.getByLabel('Year of Study').fill('2');
+  await profile.getByRole('button', { name: 'Save profile' }).click();
+  await expect(profile).toBeHidden();
+
+  await page.reload();
+  await openProfile();
+  await expect(profile.getByLabel('Student ID')).toHaveValue('0017A');
+  await expect(profile.getByLabel('Stream', { exact: true })).toHaveValue('Computer Science');
+  await expect(profile.getByLabel('Year of Study')).toHaveValue('2');
 });
 
 test('dashboard and command palette pass automated WCAG checks', async ({ page }) => {

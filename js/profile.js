@@ -34,7 +34,7 @@ async function resizePhoto(file) {
 export function bindProfile({ onSave, onExpired }) {
   const dialog = document.querySelector('#profile-dialog');
   const form = dialog.querySelector('form');
-  const { name, displayName, photo: fileInput } = form.elements;
+  const { name, displayName, studentId, stream, yearOfStudy, photo: fileInput } = form.elements;
   const avatar = dialog.querySelector('#profile-avatar');
   const remove = dialog.querySelector('#remove-profile-photo');
   const cancel = dialog.querySelector('#cancel-profile');
@@ -53,7 +53,7 @@ export function bindProfile({ onSave, onExpired }) {
   }
 
   form.addEventListener('input', event => {
-    if (event.target !== fileInput) preview();
+    if (event.target === name || event.target === displayName) preview();
   });
 
   fileInput.addEventListener('change', async () => {
@@ -101,7 +101,11 @@ export function bindProfile({ onSave, onExpired }) {
     showError();
     try {
       const { profile } = await requestJson('/api/student/profile', {
-        method: 'PUT', body: { name: name.value, displayName: displayName.value, photo }
+        method: 'PUT', body: {
+          name: name.value, displayName: displayName.value, photo,
+          studentId: studentId.value, stream: stream.value,
+          yearOfStudy: yearOfStudy.value ? yearOfStudy.valueAsNumber : null
+        }
       });
       dialog.close();
       onSave(profile);
@@ -117,6 +121,9 @@ export function bindProfile({ onSave, onExpired }) {
     form.reset();
     name.value = user.name;
     displayName.value = user.displayName;
+    studentId.value = user.studentId ?? '';
+    stream.value = user.stream ?? '';
+    yearOfStudy.value = user.yearOfStudy ?? '';
     photo = user.photo;
     save.disabled = false;
     showError();

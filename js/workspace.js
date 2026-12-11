@@ -1,7 +1,7 @@
 import { starter } from './catalog.js';
 import { draftLanguage, draftSource, languageChoices } from './languages.js';
 import { requestJson } from './service.js';
-import { difficulty, escapeHtml as html, icon } from './ui.js';
+import { difficulty, escapeHtml as html, icon, safeExternalUrl } from './ui.js';
 import { mountWorkspaceOutput, outputMarkup } from './workspace-output.js';
 
 const entryPoints = {
@@ -17,6 +17,7 @@ function languageOptions(server) {
 
 export function mountWorkspace(root, problem, problems, attempt, service, onAccepted) {
   const attemptId = attempt?.id;
+  const sourceUrl = safeExternalUrl(problem.source?.url);
   const progress = service.getProgress(attemptId);
   const stop = new AbortController();
 
@@ -24,7 +25,7 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
     <nav class="contest-toolbar" aria-label="Challenge navigation">
       <a href="#problems" class="back-link"><span aria-hidden="true">←</span> All problems</a>
       <div class="challenge-nav">${problems.map(item =>
-        `<a href="#solve/${item.id}" aria-label="${html(item.letter)}. ${html(item.title)}" ${item.id === problem.id ? 'aria-current="page"' : ''}>${html(item.letter)}</a>`
+        `<a href="#solve/${html(encodeURIComponent(item.id))}" aria-label="${html(item.letter)}. ${html(item.title)}" ${item.id === problem.id ? 'aria-current="page"' : ''}>${html(item.letter)}</a>`
       ).join('')}</div>
       ${attemptId ? `<button class="button subtle" data-action="finish">${icon('flag')}Finish Contest</button>` : ''}
     </nav>
@@ -55,7 +56,7 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
             <h2>Constraints</h2><p>${html(problem.constraints)}</p>
           </div>
           ${problem.tags.length ? `<ul class="statement-tags" aria-label="Topics">${problem.tags.map(tag => `<li>${html(tag)}</li>`).join('')}</ul>` : ''}
-          ${problem.source ? `<p class="statement-credit">Adapted from <a class="challenge-link" href="${html(problem.source.url)}" target="_blank" rel="noopener noreferrer">${html(problem.source.name)}</a>
+          ${sourceUrl ? `<p class="statement-credit">Adapted from <a class="challenge-link" href="${html(sourceUrl)}" target="_blank" rel="noopener noreferrer">${html(problem.source.name)}</a>
             ${problem.source.name === 'Exercism' ? '· <a class="challenge-link" href="/assets/exercism-license.txt" target="_blank" rel="noopener noreferrer">MIT license</a>' : ''}</p>` : ''}
         </div>
       </article>
@@ -318,18 +319,33 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
         }
       }
       if (stop.signal.aborted) return;
-      const { runChecks } = await import('./judge.js');
-      if (stop.signal.aborted) return;
-      const results = await runChecks(source, problem.samples, submit ? problem.checks : [], {
-        signal: stop.signal, language, problemId: problem.id, attemptId, eventId: attempt?.contestId, submit
-      });
+      let results;
+      let accepted = false;
+      if (submit && attemptId) {
+        const grade = await service.gradeCode({ attemptId, problemId: problem.id, signal: stop.signal });
+        results = grade.judgment;
+        const acceptedSolution = grade.attempt?.accepted[problem.id];
+        accepted = Boolean(results && results.passed === results.total && acceptedSolution?.source === source &&
+          acceptedSolution.language === language);
+        if (!results) throw new Error('The contest judge did not return a verdict. Try submitting again.');
+      } else {
+        const { runChecks } = await import('./judge.js');
+        if (stop.signal.aborted) return;
+        results = await runChecks(source, problem.samples, submit ? problem.checks : [], {
+          signal: stop.signal, language, problemId: problem.id, eventId: attempt?.contestId, attemptId, submit,
+          server: submit && !Array.isArray(problem.checks)
+        });
+      }
       if (stop.signal.aborted) return;
       if (results.error) {
         setRun({ label: 'Execution error', verdict: 'fail', error: results.error });
         return;
       }
       const passed = results.passed === results.total;
-      const accepted = submit && passed && service.recordAccepted({ attemptId, problemId: problem.id, source, language });
+      if (submit && !attemptId && passed) {
+        service.recordPracticeAccepted({ problemId: problem.id, source, language });
+        accepted = true;
+      }
       let label = passed ? 'All samples passed' : 'Some tests failed';
       if (submit && passed) label = accepted ? 'Accepted' : 'Attempt closed';
       else if (submit && attemptId) label = 'Submitted · Some tests failed';

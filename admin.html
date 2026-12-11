@@ -104,6 +104,17 @@
       </div>
     </form>
   </dialog>
+  <dialog id="set-challenge-dialog" class="admin-editor" aria-labelledby="set-challenge-heading">
+    <h2 id="set-challenge-heading"></h2>
+    <form id="set-challenge-form" class="admin-form">
+      <div class="admin-fields" id="set-challenge-fields"></div>
+      <p id="set-challenge-error" class="admin-message" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close="set-challenge-dialog">Cancel</button>
+        <button class="button primary" id="save-set-challenge" type="submit">Add to Set</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="import-dialog" aria-labelledby="import-heading">
     <h2 id="import-heading">Import problem sets</h2>
     <form class="admin-form" id="import-form">

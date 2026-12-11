@@ -34,6 +34,8 @@ const switchQueue = [];
 let activeWorkspace;
 let routeSequence = 0;
 let timer;
+let checkingAttempt = false;
+let nextAttemptCheck = 0;
 let filter = 'all';
 let search = '';
 let wasHidden = document.hidden;
@@ -179,7 +181,10 @@ async function loadCodeforces() {
   codeforces.status = 'loading';
   try {
     const { problems } = await requestJson('/api/codeforces');
-    codeforces = { status: 'ready', problems: problems.map(problem => ({
+    codeforces = { status: 'ready', problems: problems.filter(problem =>
+      Number.isSafeInteger(problem?.contestId) && problem.contestId > 0 && typeof problem.index === 'string' &&
+      /^[A-Z0-9]+$/.test(problem.index)
+    ).map(problem => ({
       ...problem, letter: problem.contestId + problem.index,
       difficulty: problem.rating == null ? 'Unrated' : problem.rating < 1400 ? 'Easy' : problem.rating < 1900 ? 'Medium' : 'Hard'
     })) };
@@ -210,7 +215,7 @@ function renderProblems() {
 
   find('#problem-rows').innerHTML = page.map(problem => {
     const solved = progress?.accepted[problem.id];
-    const href = external ? `https://codeforces.com/problemset/problem/${problem.contestId}/${problem.index}` : '#solve/' + problem.id;
+    const href = external ? `https://codeforces.com/problemset/problem/${problem.contestId}/${problem.index}` : '#solve/' + encodeURIComponent(problem.id);
     const tags = external ? [problem.letter, ...problem.tags] : problem.tags;
     return `
       <tr>
@@ -293,10 +298,7 @@ async function refreshStandings(publish = true) {
 
 const liveRankings = createLiveRankings({
   receive(id, rows) {
-    if (id === contest?.id && user) {
-      const name = user.displayName || user.name;
-      setStandings(id, rows.map(row => row.personal ? { ...row, name } : row));
-    }
+    if (id === contest?.id && user) setStandings(id, rows);
   },
   fallback() {
     if (contest && !document.hidden) void refreshStandings(false);
@@ -330,7 +332,7 @@ function renderResults() {
   const score = solved.reduce((sum, problem) => sum + problem.points, 0);
   resultsView.innerHTML = `
     <div class="page-heading"><p class="eyebrow">${html(event?.name ?? 'Contest')}</p>
-      <h1 id="results-heading">Contest submitted</h1><p>${reasons[attempt.reason]}</p></div>
+      <h1 id="results-heading">Contest submitted</h1><p>${html(Object.hasOwn(reasons, attempt.reason) ? reasons[attempt.reason] : reasons.manual)}</p></div>
     <div class="results-stats">
       <div><span>Score</span><strong>${score} / ${total}</strong></div>
       <div><span>Challenges solved</span><strong>${solved.length} / ${problems.length}</strong></div>
@@ -344,7 +346,7 @@ function renderResults() {
           const code = attempt.drafts[problem.id];
           const hasDraft = Boolean(code?.trim()) && code !== starter(problem, draftLanguage(attempt, problem.id));
           const verdict = attempt.finalGrades?.[problem.id];
-          const result = accepted ? 'Accepted' : verdict ? verdicts[verdict] : hasDraft ? 'Judging submitted draft…' : 'No submission';
+          const result = accepted ? 'Accepted' : Object.hasOwn(verdicts, verdict) ? verdicts[verdict] : hasDraft ? 'Judging submitted draft…' : 'No submission';
           return `<tr><td>${html(problem.title)}</td><td>${result}</td><td>${accepted ? problem.points : 0}</td></tr>`;
         }).join('')}</tbody>
       </table>
@@ -458,7 +460,7 @@ function showPendingDialog() {
   if (document.hidden) return;
   if (pendingFinishNotice && attempt) {
     pendingFinishNotice = false;
-    openDialog('submitted', 'Contest submitted', `<p>${reasons[attempt.reason]}</p>`,
+    openDialog('submitted', 'Contest submitted', `<p>${html(Object.hasOwn(reasons, attempt.reason) ? reasons[attempt.reason] : reasons.manual)}</p>`,
       '<button class="button primary" data-action="dismiss" autofocus>View Results</button>');
     return;
   }
@@ -486,29 +488,16 @@ async function judgeFinalDrafts() {
   judgingFinalDrafts = true;
   let scoreChanged = false;
   try {
-    const { runChecks } = await import('./judge.js');
     for (const problem of pending) {
       if (document.hidden || attempt?.id !== submitted.id) break;
-      let results;
-      try {
-        results = await runChecks(submitted.drafts[problem.id], problem.samples, problem.checks, {
-          language: draftLanguage(submitted, problem.id), problemId: problem.id,
-          eventId: submitted.contestId, attemptId: submitted.id, submit: true
-        });
-      } catch {
-        announce('Some submitted drafts are waiting for their compiler.');
-        continue;
-      }
-      if (results.unavailable) continue;
-      const verdict = results.error ? 'error' : results.passed === results.total ? 'accepted' : 'failed';
-      const graded = service.recordFinalGrade({ attemptId: submitted.id, problemId: problem.id, verdict });
-      if (!graded) break;
-      attempt = graded;
-      if (verdict === 'accepted') scoreChanged = true;
+      const graded = await service.gradeCode({ attemptId: submitted.id, problemId: problem.id, final: true });
+      if (!graded.attempt) break;
+      attempt = graded.attempt;
+      if (attempt.accepted[problem.id]) scoreChanged = true;
       if (!resultsView.hidden) renderResults();
     }
-  } catch {
-    announce('Submitted drafts are saved. Reload this page to retry judging.');
+  } catch (error) {
+    announce(error.message || 'Submitted drafts are saved. Reload this page to retry judging.');
   } finally {
     judgingFinalDrafts = false;
     if (scoreChanged) void refreshStandings();
@@ -525,6 +514,34 @@ function settleAttempt() {
   void judgeFinalDrafts();
 }
 
+function applyAttemptUpdate(updated) {
+  if (!updated || updated.id !== attempt?.id || updated.version < attempt.version) return;
+  attempt = updated;
+  const event = updated.event;
+  if (!event || !contest || (event.startsAt === contest.startsAt && event.endsAt === contest.endsAt &&
+      event.durationMinutes === contest.durationMinutes)) return;
+  const { startsAt, endsAt, durationMinutes } = event;
+  catalog.events = catalog.events.map(entry => entry.id === event.id
+    ? { ...entry, startsAt, endsAt, durationMinutes } : entry);
+  if (isActive()) syncSelection();
+}
+
+async function checkAttemptTiming() {
+  checkingAttempt = true;
+  nextAttemptCheck = performance.now() + 10_000;
+  try {
+    const updated = await service.selectContest(attempt.contestId, true);
+    if (!isActive() || finishing || switching) return;
+    applyAttemptUpdate(updated);
+    if (!isActive()) settleAttempt();
+    else refreshSession();
+  } catch {
+    // The next check will retry. Attempt writes still use the server's deadline.
+  } finally {
+    checkingAttempt = false;
+  }
+}
+
 async function finish(reason) {
   if (!isActive() || finishing) return;
   finishing = true;
@@ -533,7 +550,7 @@ async function finish(reason) {
     if (switchQueue.length && !switching) await reportSwitches();
     if (!isActive()) return;
     const updated = await service.finishContest(reason);
-    if (updated) attempt = updated;
+    applyAttemptUpdate(updated);
     if (!isActive()) settleAttempt();
   } catch (error) {
     showMessage(error.message || 'Could not submit the contest. Your draft is still open.');
@@ -543,7 +560,10 @@ async function finish(reason) {
 }
 
 function tick() {
-  if (isActive() && service.now() >= attempt.endsAt) void finish('time-limit');
+  if (isActive() && !finishing && !switching) {
+    if (service.now() >= attempt.endsAt) void finish('time-limit');
+    else if (!document.hidden && !checkingAttempt && performance.now() >= nextAttemptCheck) void checkAttemptTiming();
+  }
   const phase = eventPhase(contest);
   if (previousPhase !== phase || service.now() >= nextBattleStart) renderBattleSchedule();
   previousPhase = phase;
@@ -647,7 +667,7 @@ async function reportSwitches() {
   try {
     while (switchQueue.length && isActive()) {
       const updated = await service.recordTabSwitch(switchQueue[0]);
-      if (updated) attempt = updated;
+      applyAttemptUpdate(updated);
       switchQueue.shift();
     }
     if (!isActive()) {

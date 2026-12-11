@@ -10,17 +10,25 @@ export async function requestJson(path, { method = 'GET', body, keepalive = fals
     headers: payload ? { 'content-type': 'application/json' } : undefined,
     body: payload, keepalive: keepalive && (!payload || new TextEncoder().encode(payload).length < 60_000)
   });
-  const data = await response.json();
   if (!response.ok) {
-    const error = new Error(data.error || 'The request could not be completed.');
+    const data = await response.json().catch(() => null);
+    const fallback = response.status >= 500 ? 'The service is temporarily unavailable. Try again.'
+      : 'The request could not be completed.';
+    const error = new Error(typeof data?.error === 'string' ? data.error : fallback);
     error.status = response.status;
     throw error;
   }
-  return data;
+  try {
+    return await response.json();
+  } catch {
+    const error = new Error('The server returned an unexpected response. Try again.');
+    error.status = response.status;
+    throw error;
+  }
 }
 
 export function createArenaService(browserStorage) {
-  let memory = { practice: { drafts: {}, accepted: {} }, grades: {} };
+  let memory = { practice: { drafts: {}, accepted: {} } };
   let persistent = Boolean(browserStorage);
   let selected;
   let attempt;
@@ -34,7 +42,7 @@ export function createArenaService(browserStorage) {
         const saved = browserStorage.getItem(storageKey);
         if (saved) {
           const data = JSON.parse(saved);
-          memory = { practice: data.practice ?? memory.practice, grades: data.grades ?? {}, preferredLanguage: data.preferredLanguage };
+          memory = { practice: data.practice ?? memory.practice, preferredLanguage: data.preferredLanguage };
         }
       } catch {
         persistent = false;
@@ -52,9 +60,9 @@ export function createArenaService(browserStorage) {
   }
 
   function progressFor(current) {
-    const entry = read().grades[current.id] ?? { accepted: {}, finalGrades: {} };
     const progress = {
-      ...current, ...entry, drafts: { ...current.drafts }, draftLanguages: { ...current.draftLanguages },
+      ...current, accepted: current.accepted ?? {}, finalGrades: current.finalGrades ?? {},
+      drafts: { ...current.drafts }, draftLanguages: { ...current.draftLanguages },
       alternateDrafts: Object.fromEntries(Object.entries(current.alternateDrafts ?? {}).map(([id, drafts]) => [id, { ...drafts }]))
     };
     for (const draft of [...pending.values()].sort((a, b) => a.editVersion - b.editVersion)) {
@@ -166,50 +174,39 @@ export function createArenaService(browserStorage) {
       return submission?.source === source && (submission.language ?? defaultLanguage) === language;
     },
 
-    recordAccepted({ attemptId, problemId, source, language = defaultLanguage }) {
+    /** @param {{ attemptId: string, problemId: string, final?: boolean, signal?: AbortSignal }} options */
+    async gradeCode({ attemptId, problemId, final = false, signal }) {
+      if (attempt?.id !== attemptId) return {};
+      const eventId = selected;
+      const result = await requestJson('/api/student/attempt', {
+        method: 'POST', signal, body: { action: 'grade', eventId, attemptId, problemId, final }
+      });
+      takeResponse(result, eventId);
+      return { attempt: attempt?.id === attemptId ? progressFor(attempt) : null, judgment: result.judgment };
+    },
+
+    recordPracticeAccepted({ problemId, source, language = defaultLanguage }) {
       const state = read();
-      if (!attemptId) {
-        const now = Date.now();
-        const days = new Set(Array.isArray(state.practice.activeDays) ? state.practice.activeDays : []);
-        // Preserve dates from older drafts before a new acceptance replaces the solution.
-        const previous = state.practice.accepted[problemId]?.acceptedAt;
-        if (Number.isFinite(previous)) days.add(localDay(new Date(previous)));
-        days.add(localDay(new Date(now)));
-        state.practice.activeDays = [...days];
-        state.practice.accepted[problemId] = { source, language, acceptedAt: now };
-      }
-      else {
-        const submission = attempt?.submissions[problemId];
-        if (attempt?.id !== attemptId || submission?.source !== source || (submission.language ?? defaultLanguage) !== language) return false;
-        const grades = state.grades[attemptId] ??= { accepted: {}, finalGrades: {} };
-        grades.accepted[problemId] = { source, language, acceptedAt: Date.now() };
-      }
+      const now = Date.now();
+      const days = new Set(Array.isArray(state.practice.activeDays) ? state.practice.activeDays : []);
+      // Preserve dates from older drafts before a new acceptance replaces the solution.
+      const previous = state.practice.accepted[problemId]?.acceptedAt;
+      if (Number.isFinite(previous)) days.add(localDay(new Date(previous)));
+      days.add(localDay(new Date(now)));
+      state.practice.activeDays = [...days];
+      state.practice.accepted[problemId] = { source, language, acceptedAt: now };
       write(state);
-      return true;
     },
 
     recordTabSwitch: operationId => commit('switch', { operationId }, latestDraft()),
     acknowledgeWarning: warning => commit('ack', { warning }),
     finishContest: reason => commit('finish', { reason }, latestDraft()),
 
-    recordFinalGrade({ attemptId, problemId, verdict }) {
-      if (attempt?.id !== attemptId || attempt.finishedAt === null) return null;
-      const state = read();
-      const grades = state.grades[attemptId] ??= { accepted: {}, finalGrades: {} };
-      grades.finalGrades[problemId] = verdict;
-      if (verdict === 'accepted') grades.accepted[problemId] = {
-        source: attempt.drafts[problemId], language: draftLanguage(attempt, problemId), acceptedAt: attempt.finishedAt
-      };
-      write(state);
-      return progressFor(attempt);
-    },
-
     async loadStandings(eventId, { publish = true } = {}) {
       const path = '/api/leaderboard?event=' + encodeURIComponent(eventId);
       if (publish && attempt?.contestId === eventId) {
-        const { accepted } = progressFor(attempt);
         const { standings } = await requestJson(path, {
-          method: 'POST', body: { attemptId: attempt.id, accepted: Object.keys(accepted) }
+          method: 'POST', body: { attemptId: attempt.id }
         });
         return standings;
       }

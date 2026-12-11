@@ -167,7 +167,10 @@
         </div>
         <label>Name <input name="name" autocomplete="name" maxlength="80" required autofocus></label>
         <label>Display name <input name="displayName" autocomplete="nickname" maxlength="80" aria-describedby="display-name-help"></label>
-        <small id="display-name-help">Used in contest standings. Leave blank to use your name.</small>
+        <small id="display-name-help">Shown as an @displayname under your name in contest standings.</small>
+        <label>Student ID <input name="studentId" maxlength="80"></label>
+        <label>Stream <input name="stream" maxlength="80"></label>
+        <label>Year of Study <input name="yearOfStudy" type="number" min="1" step="1" inputmode="numeric"></label>
       </fieldset>
       <p id="profile-error" role="alert" hidden></p>
       <div class="dialog-actions">

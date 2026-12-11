@@ -24,6 +24,8 @@ export interface Battle {
 export interface Rank {
   key?: string;
   name: string;
+  displayName?: string;
+  photo?: string | null;
   score: number;
   solved: number;
   totalProblems: number;

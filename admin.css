@@ -26,6 +26,19 @@
 .admin-form textarea { min-height: 72px; resize: vertical; }
 .admin-form small { color: var(--muted); font-weight: 400; }
 .admin-form .test-fixtures { font: .85rem/1.5 var(--mono); }
+.set-challenges, .challenge-tests { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 7px; }
+.set-challenges legend, .challenge-tests > legend { padding-inline: 4px; font-size: .875rem; font-weight: 700; }
+.set-challenges > .admin-hint { margin: 0 0 8px; }
+.set-challenge-list { margin: 0 0 8px; padding: 0; list-style: none; }
+.set-challenge-list:empty { display: none; }
+.set-challenge-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }
+.set-challenge-list li + li { border-top: 1px solid var(--border); }
+.set-challenge-list span { min-width: 0; overflow-wrap: anywhere; }
+.set-challenge-list .admin-actions { display: flex; gap: 6px; }
+.test-case { min-width: 0; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: start; gap: 8px; border: 0; margin: 0 0 10px; padding: 0; }
+.test-case textarea { min-height: 48px; }
+.test-case .button { align-self: start; margin-top: 22px; }
+.test-case button:disabled { visibility: hidden; }
 .event-challenges { min-width: 0; border-block: 1px solid var(--border); padding-block: 5px; }
 .event-challenges fieldset { min-width: 0; margin: 0 0 5px; padding: 0; border: 0; }
 .event-challenge-search { margin-top: 10px; }
@@ -38,6 +51,9 @@
 .event-challenge-row .button { min-height: 34px; padding-inline: 4px; font-size: .8rem; }
 @media (max-width: 540px) {
   .admin-fields { grid-template-columns: minmax(0, 1fr); }
+  .test-case { grid-template-columns: minmax(0, 1fr); }
+  .test-case .button { margin-top: 0; justify-self: start; }
+  .test-case button:disabled { display: none; }
   .admin-table th, .admin-table td { padding-inline: 8px; }
   .admin-table td { min-width: 88px; }
   .admin-table .button { padding-inline: 6px; white-space: nowrap; }

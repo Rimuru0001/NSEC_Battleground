@@ -1,7 +1,7 @@
 import { requestJson } from './service.js';
 
-export function runChecks(source, samples, checks = [], { signal, language = 'javascript', problemId, eventId, attemptId, submit = false } = {}) {
-  if (language !== 'javascript' && language !== 'python') {
+export function runChecks(source, samples, checks = [], { signal, language = 'javascript', problemId, eventId, attemptId, submit = false, server = false } = {}) {
+  if (server || (language !== 'javascript' && language !== 'python')) {
     return requestJson('/api/runner', {
       method: 'POST', signal, body: { language, source, problemId, eventId, attemptId, submit }
     });
