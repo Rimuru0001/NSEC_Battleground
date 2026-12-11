@@ -4,6 +4,8 @@ import { defaultLanguage, draftLanguage } from './languages.js';
 import { bindProfile, renderAvatar } from './profile.js';
 import { createArenaService, requestJson, storageKey } from './service.js';
 import { difficulty, escapeHtml as html, icon } from './ui.js';
+import { arenaActions, updateDashboard } from '../src/dashboard/state';
+import { createLiveRankings } from '../src/dashboard/live-rankings';
 
 const find = selector => document.querySelector(selector);
 const main = find('#main');
@@ -14,7 +16,6 @@ const workspace = find('#workspace-view');
 const resultsView = find('#results-view');
 const dialog = find('#arena-dialog');
 const menu = find('#site-menu');
-const badge = find('#session-badge');
 
 let storage;
 try {
@@ -43,29 +44,23 @@ let contest;
 let problems = [];
 let eventId = new URL(window.location.href).searchParams.get('event');
 let archiveSet;
-let catalogFailed = false;
+let catalogStatus = 'loading';
 let standings = { rows: [] };
 let standingsSequence = 0;
-let practiceFilter = 'all';
 let nextBattleStart = Infinity;
+let previousPhase = '';
+let toastId = 0;
 let focusPracticeSearch = false;
 const codeforcesOption = 'external:codeforces';
 const problemsPerPage = 30;
 let problemPage = 0;
 let codeforces = { problems: [], status: 'idle' };
-const formatNumber = new Intl.NumberFormat();
 const battleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
-const dayKey = date => date.toDateString();
 
-const eventPicker = find('#event-picker');
 const standingsPicker = find('#standings-picker');
 const standingsPickerField = find('#standings-picker-field');
 const setPicker = find('#set-picker');
-const headerSearch = find('#header-search');
 const practiceSearch = find('#problem-search');
-const countdown = find('#battle-countdown');
-const clockDigits = [...countdown.querySelectorAll('[data-clock]')];
 
 function numberChallenges(list, groupBySet = true) {
   const setPositions = new Map();
@@ -88,26 +83,18 @@ function syncSelection() {
   problems = isActive() ? numberChallenges(attempt.problems ?? [], false)
     : contest ? numberChallenges(eventProblems(contest, catalog.problems), false) : [];
 
-  find('#contest-title').textContent = contest?.name || (catalogFailed ? 'Catalog unavailable' : 'No published contests');
   const canPickEvent = !isActive() && catalog.events.length > 1;
-  eventPicker.hidden = !canPickEvent;
   standingsPickerField.hidden = !canPickEvent;
-  const eventOptions = catalog.events.map(event => '<option value="' + html(event.id) + '">' + html(event.title) + '</option>').join('');
-  for (const picker of [eventPicker, standingsPicker]) {
-    picker.innerHTML = eventOptions;
-    if (eventId) picker.value = eventId;
-  }
+  standingsPicker.innerHTML = catalog.events.map(event =>
+    '<option value="' + html(event.id) + '">' + html(event.title) + '</option>').join('');
+  if (eventId) standingsPicker.value = eventId;
 
-  find('#contest-duration').textContent = contest ? contest.durationMinutes + ' minutes' : '';
-  find('#contest-duration').parentElement.hidden = !contest;
-  find('#contest-size').textContent = contest ? (contest.problemCount ?? problems.length) + ' problems' : '';
-  find('#contest-size').parentElement.hidden = !contest;
   find('[data-action="rules"]').disabled = !contest;
   setPicker.innerHTML = '<option value="">All problem sets</option>' + catalog.sets.filter(set => set.practiceAvailable !== false).map(set =>
     '<option value="' + html(set.id) + '">' + html(set.title) + '</option>').join('') +
     `<option value="${codeforcesOption}">Codeforces</option>`;
   setPicker.value = archiveSet ?? '';
-  updateEventPhase();
+  renderBattleSchedule();
 }
 
 function showMessage(message) {
@@ -129,18 +116,6 @@ function dateRange(event) {
   return battleDate.formatRange(event.startsAt, event.endsAt);
 }
 
-function updateEventPhase() {
-  const phase = eventPhase(contest);
-  const label = find('#contest-phase');
-  label.textContent = phase;
-  label.hidden = !phase;
-  label.dataset.phase = phase.toLowerCase();
-  const window = find('#contest-window');
-  const schedule = dateRange(contest);
-  window.textContent = schedule;
-  window.hidden = !schedule;
-}
-
 function upcomingBattles() {
   return catalog.events.filter(event => eventPhase(event) === 'Upcoming')
     .sort((left, right) => left.startsAt - right.startsAt);
@@ -149,93 +124,20 @@ function upcomingBattles() {
 function renderBattleSchedule() {
   const upcoming = upcomingBattles();
   nextBattleStart = upcoming[0]?.startsAt ?? Infinity;
-  const battles = upcoming.slice(0, 3).map(event => `
-    <article class="upcoming-battle">
-      <span class="upcoming-tag">Scheduled</span>
-      <div><h3>${html(event.title)}</h3><p>${html(battleDate.format(event.startsAt))} • ${event.durationMinutes} min</p></div>
-      <span class="upcoming-size">${event.problemCount} problems</span>
-      <button class="button secondary" type="button" data-action="select-battle" data-event="${html(event.id)}" ${isActive() ? 'disabled' : ''}>View Battle</button>
-    </article>`);
-  const emptySchedule = catalogFailed ? 'The battle schedule is unavailable.' : 'No upcoming battles are scheduled.';
-  find('#upcoming-battles').innerHTML = battles.join('') || `<p class="dashboard-empty">${emptySchedule}</p>`;
-
-  const phase = eventPhase(contest);
-  const wire = [];
-  if (phase === 'Live') wire.push(`${contest.name} is live`);
-  if (phase === 'Open') wire.push(`${contest.name} is open for entries`);
-  if (upcoming.length) wire.push(`Next battle: ${upcoming[0].title}`);
-  if (catalog.problems.length) wire.push(`${formatNumber.format(catalog.problems.length)} problems in Practice Grounds`);
-  find('#arena-wire').textContent = catalogFailed ? 'Arena updates are unavailable.' : wire.join(' • ') || 'No arena updates yet.';
-
-  find('#battle-note').textContent = {
-    Live: 'Time remaining in this battle', Upcoming: 'Battle starts in',
-    Open: 'Open for entries • No scheduled closing time', Ended: 'This battle has ended.'
-  }[phase] ?? (catalogFailed ? 'Could not load published contests.' : 'New battles appear here when they are published.');
+  updateDashboard({
+    status: catalogStatus,
+    events: catalog.events,
+    event: contest && { ...contest, title: contest.name, problemCount: contest.problemCount ?? problems.length },
+    phase: eventPhase(contest),
+    upcoming,
+    problems: catalog.problems,
+    searchProblems: isActive() ? problems : catalog.problems
+  });
 }
 
-function renderBattleCountdown() {
-  const phase = eventPhase(contest);
-  const target = phase === 'Upcoming' ? contest.startsAt : phase === 'Live' ? contest.endsAt : null;
-  countdown.hidden = target == null;
-  if (target == null) return;
-  const seconds = Math.max(0, Math.ceil((target - service.now()) / 1000));
-  const values = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
-  for (const [index, digit] of clockDigits.entries()) digit.textContent = String(values[index]).padStart(2, '0');
-}
-
-function renderPracticePreview() {
-  const { accepted } = service.getProgress();
-  const visible = catalog.problems.filter(problem => practiceFilter === 'all' || problem.difficulty.toLowerCase() === practiceFilter);
-  const rows = visible.slice(0, 4).map(problem => `
-    <li><a href="#solve/${html(problem.id)}">
-      <span class="practice-state${accepted[problem.id] ? ' solved' : ''}" aria-hidden="true">${accepted[problem.id] ? icon('check') : ''}</span>
-      <span class="sr-only">${accepted[problem.id] ? 'Solved' : 'Unsolved'}</span>
-      <span class="practice-name"><strong>${html(problem.title)}</strong><small>${html(problem.tags.join(' • '))}</small></span>
-      ${difficulty(problem)}<span class="practice-points">${problem.points} pts</span>
-      <span class="practice-arrow">${icon('chevron-right')}</span>
-    </a></li>`);
-  const empty = catalogFailed ? 'The practice catalog is unavailable.' : 'No practice problems match this filter.';
-  find('#practice-preview-rows').innerHTML = rows.join('') || `<li class="dashboard-empty">${empty}</li>`;
-}
-
-function renderWarpath() {
-  const { accepted } = service.getProgress();
-  const solved = catalog.problems.filter(problem => Object.hasOwn(accepted, problem.id)).length;
-  const days = new Set(Object.values(accepted).filter(entry => Number.isFinite(entry.acceptedAt))
-    .map(entry => dayKey(new Date(entry.acceptedAt))));
-  const today = new Date();
-  const monday = new Date(today);
-  monday.setDate(today.getDate() - (today.getDay() + 6) % 7);
-  find('#warpath-week').innerHTML = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    const name = weekday.format(date);
-    const practiced = days.has(dayKey(date));
-    return `<li class="${practiced ? 'practiced' : ''}"><span aria-hidden="true">${html([...name][0])}<small>${practiced ? '✓' : '·'}</small></span><span class="sr-only">${html(name)}${practiced ? ' • Practiced' : ''}</span></li>`;
-  }).join('');
-  const previous = new Date(today);
-  if (!days.has(dayKey(today))) previous.setDate(today.getDate() - 1);
-  let streak = 0;
-  while (days.has(dayKey(previous))) {
-    streak += 1;
-    previous.setDate(previous.getDate() - 1);
-  }
-  find('#warpath-note').textContent = streak ? `${streak}-day streak! Keep it going with a practice problem.` : 'Solve a practice problem to start your streak.';
-  const progress = find('#warpath-progress');
-  progress.max = catalog.problems.length || 1;
-  progress.value = solved;
-  find('#warpath-count').textContent = `${formatNumber.format(solved)} / ${formatNumber.format(catalog.problems.length)} solved`;
-}
-
-function renderDashboard() {
-  const practiceCount = formatNumber.format(catalog.problems.length);
-  find('#arena-events').textContent = catalogFailed ? '—' : formatNumber.format(catalog.events.length);
-  find('#arena-practice').textContent = catalogFailed ? '—' : practiceCount;
-  find('#practice-archive-label').textContent = catalog.problems.length ? `View ${practiceCount} problems` : 'View all problems';
-  find('#practice-preview').hidden = Boolean(isActive());
-  renderBattleSchedule();
-  renderPracticePreview();
-  renderWarpath();
+function renderPracticeProgress() {
+  const { accepted, activeDays } = service.getProgress();
+  updateDashboard({ solved: accepted, activeDays: Array.isArray(activeDays) ? activeDays : [] });
 }
 
 function browsableProblems() {
@@ -266,7 +168,7 @@ function navigate(hash) {
 }
 
 function announce(text) {
-  find('#announcement').textContent = text;
+  updateDashboard({ toast: { id: ++toastId, message: text } });
 }
 
 function inCodeforcesArchive() {
@@ -325,7 +227,7 @@ function renderProblems() {
     (external && codeforces.status === 'loading' ? 'Loading Codeforces problems…'
       : external && codeforces.status === 'error' ? 'The Codeforces catalog is unavailable. <button class="button subtle" type="button" data-action="retry-codeforces">Retry</button>'
       : options.length ? 'No problems match your filters.'
-      : catalogFailed ? 'Could not load the catalog. Refresh to try again.'
+      : catalogStatus === 'error' ? 'Could not load the catalog. Refresh to try again.'
       : route()[0] === 'arena' && contest?.problemCount && eventPhase(contest) !== 'Ended' ? 'Challenges are available inside the contest workspace when you join.'
       : 'No challenges are available.') + '</td></tr>';
 
@@ -339,71 +241,71 @@ function renderProblems() {
 
 function renderStandings() {
   const current = standings.eventId === contest?.id ? standings : { rows: [], loading: true };
-  const status = !contest ? 'No contest selected.'
-    : current.failed ? 'Could not load standings. Try again in a moment.'
-    : current.loading ? 'Loading standings…' : 'No participants yet.';
-  const sidebarLabel = find('#sidebar-standings-label');
-  sidebarLabel.textContent = contest?.name ?? '';
-  sidebarLabel.hidden = !contest;
-  const standingsEvent = find('#standings-event');
-  standingsEvent.textContent = contest?.name ?? '';
-  standingsEvent.hidden = !contest || !standingsPickerField.hidden;
-
-  const rows = current.rows.map(person => {
-    const name = person.name.trim();
-    const initials = name.split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
-    return { ...person, name: html(name), avatar: `<span class="avatar" aria-hidden="true">${html(initials)}</span>` };
-  });
-  find('#rank-preview').innerHTML = rows.slice(0, 3).map((person, index) => `
-    <li><span class="rank-number ${index === 0 ? 'first' : ''}">${String(index + 1).padStart(2, '0')}</span>
-      ${person.avatar}
-      <span class="rank-name">${person.name}</span>
-      <span class="rank-score" aria-label="${person.score} points">${person.score}</span></li>
-  `).join('') || `<li class="empty-standings">${status}</li>`;
-  find('#leaderboard-rows').innerHTML = rows.map((person, index) => `
-    <tr class="${person.personal ? 'personal' : ''}"><td>${index + 1}</td>
-      <td>${person.avatar}<strong>${person.name}</strong></td>
-      <td>${person.solved} / ${person.totalProblems}</td><td>${person.score}</td></tr>
-  `).join('') || `<tr><td colspan="4" class="empty">${status}</td></tr>`;
-
-  const standingsName = find('#season-standings-event');
-  standingsName.textContent = contest?.name ?? '';
-  standingsName.hidden = !contest;
-  find('#arena-competitors').textContent = contest && !current.failed && !current.loading ? formatNumber.format(rows.length) : '—';
-  find('#season-standings-rows').innerHTML = rows.slice(0, 5).map((person, index) => `
-    <li class="season-rank${person.personal ? ' personal' : ''}">
-      <span class="season-rank-number">${String(index + 1).padStart(2, '0')}</span>${person.avatar}
-      <span class="season-rank-name"><strong>${person.name}</strong><small>${person.solved} / ${person.totalProblems} solved</small></span>
-      <strong class="season-score" aria-label="${person.score} points">${formatNumber.format(person.score)}</strong>
-    </li>`).join('') || `<li class="dashboard-empty">${status}</li>`;
-  const personalIndex = rows.findIndex(person => person.personal);
-  const personal = rows[personalIndex];
-  find('#season-personal').innerHTML = `<span class="personal-avatar" aria-hidden="true">You</span>
-    <p><strong>${personal ? `You • Rank #${formatNumber.format(personalIndex + 1)}` : 'Your ranking'}</strong>
-    <small>${personal ? `${formatNumber.format(personal.score)} pts • ${personal.solved} solved` : 'Enter a battle to earn a ranking.'}</small></p>${icon('bolt')}`;
+  const status = catalogStatus !== 'ready' ? catalogStatus
+    : current.loading ? 'loading' : current.failed || (contest && !user) ? 'error' : 'ready';
+  const sidebar = find('#sidebar-standings-label');
+  sidebar.textContent = contest?.name ?? '';
+  sidebar.hidden = !contest;
+  const title = find('#standings-event');
+  title.textContent = contest?.name ?? '';
+  title.hidden = !contest || !standingsPickerField.hidden;
+  for (const region of [find('#rank-preview'), find('#leaderboard-rows')]) {
+    region.setAttribute('aria-busy', String(status === 'loading'));
+  }
+  updateDashboard({ ranks: { status, rows: status === 'ready' ? current.rows : [], eventId: contest?.id } });
 }
 
-async function refreshStandings() {
-  const eventId = contest?.id;
-  if (!eventId || !user) {
-    standings = { eventId, rows: [] };
+function setStandings(eventId, rows) {
+  if (standings.eventId === eventId && !standings.loading && !standings.failed) {
+    const before = standings.rows;
+    if (JSON.stringify(before) === JSON.stringify(rows)) return;
+    const leader = rows[0];
+    const previousLeader = before[0];
+    if (leader && (leader.key !== previousLeader?.key || leader.name !== previousLeader?.name || leader.score !== previousLeader?.score)) {
+      updateDashboard({ wireUpdate: leader.name + ' leads with ' + leader.score + ' pts' });
+    }
+  }
+  standings = { eventId, rows };
+  renderStandings();
+}
+
+async function refreshStandings(publish = true) {
+  const id = contest?.id;
+  const sequence = ++standingsSequence;
+  if (!id || !user) {
+    standings = { eventId: id, rows: [] };
     renderStandings();
     return;
   }
-  const sequence = ++standingsSequence;
-  if (standings.eventId !== eventId || standings.failed) {
-    standings = { eventId, rows: [], loading: true };
+  if (standings.eventId !== id || standings.failed) {
+    standings = { eventId: id, rows: [], loading: true };
+    renderStandings();
   }
-  renderStandings();
   try {
-    const rows = await service.loadStandings(eventId);
-    if (sequence !== standingsSequence || eventId !== contest?.id) return;
-    standings = { eventId, rows };
+    const rows = await service.loadStandings(id, { publish });
+    if (sequence === standingsSequence && id === contest?.id) setStandings(id, rows);
   } catch {
-    if (sequence !== standingsSequence || eventId !== contest?.id) return;
-    standings = { eventId, rows: [], failed: true };
+    if (sequence !== standingsSequence || id !== contest?.id || (!standings.loading && !standings.failed)) return;
+    standings = { eventId: id, rows: [], failed: true };
+    renderStandings();
   }
-  renderStandings();
+}
+
+const liveRankings = createLiveRankings({
+  receive(id, rows) {
+    if (id === contest?.id && user) {
+      const name = user.displayName || user.name;
+      setStandings(id, rows.map(row => row.personal ? { ...row, name } : row));
+    }
+  },
+  fallback() {
+    if (contest && !document.hidden) void refreshStandings(false);
+  }
+});
+
+function syncLiveRankings() {
+  const visible = !arena.hidden || !leaderboard.hidden || (!problemView.hidden && isActive());
+  liveRankings.follow(!document.hidden && visible && user ? contest?.id : undefined);
 }
 
 const reasons = {
@@ -479,9 +381,11 @@ async function renderRoute(focus = false) {
     else link.removeAttribute('aria-current');
   }
 
-  if (view === 'arena') renderDashboard();
+  updateDashboard({ view: nav });
+  if (view === 'arena') renderPracticeProgress();
   if (!problemView.hidden) renderProblems();
   if (view !== 'solve') void refreshStandings();
+  syncLiveRankings();
   if (view === 'results') renderResults();
 
   if (view === 'solve') {
@@ -496,6 +400,7 @@ async function renderRoute(focus = false) {
         activeWorkspace = mountWorkspace(workspace, problem, neighbors, isActive() ? attempt : null, service, accepted => {
           announce(accepted.title + ' accepted.');
           if (isActive()) void refreshStandings();
+          else renderPracticeProgress();
         });
       } catch {
         if (sequence !== routeSequence) return;
@@ -519,29 +424,18 @@ async function renderRoute(focus = false) {
 }
 
 function refreshSession() {
-  const label = badge.querySelector('span:last-child');
-  const button = find('#contest-entry');
-  const contestButton = button.querySelector('span');
-  const phase = eventPhase(contest);
-  button.disabled = selecting || (!attempt && (!contest || phase === 'Upcoming' || phase === 'Ended'));
-  badge.classList.toggle('active', Boolean(isActive()));
-  badge.dataset.phase = phase.toLowerCase();
-  if (isActive()) {
-    const seconds = Math.max(0, Math.ceil((attempt.endsAt - service.now()) / 1000));
-    const minutes = String(Math.floor(seconds / 60)).padStart(2, '0');
-    label.textContent = minutes + ':' + String(seconds % 60).padStart(2, '0') + ' remaining';
-    badge.classList.toggle('overtime', seconds < 300);
-    contestButton.textContent = 'Resume Contest';
-    activeWorkspace?.updateSwitchUsage(attempt);
-  } else {
-    badge.classList.remove('overtime');
-    label.textContent = phase === 'Live' ? 'Live battle' : phase === 'Open' ? 'Entries open' : 'Practice open';
-    if (selectedAttempt() || (!contest && attempt)) contestButton.textContent = 'View Contest Result';
-    else if (!contest) contestButton.textContent = 'No Battle Available';
-    else if (phase === 'Upcoming') contestButton.textContent = 'Contest Scheduled';
-    else if (phase === 'Ended') contestButton.textContent = 'Contest Closed';
-    else contestButton.textContent = user ? 'Join Battle Now' : 'Sign In to Compete';
-  }
+  const active = Boolean(isActive());
+  const now = service.now();
+  updateDashboard({
+    active,
+    selecting,
+    signedIn: Boolean(user),
+    hasResult: !active && Boolean(selectedAttempt() || (!contest && attempt)),
+    phase: eventPhase(contest),
+    remaining: active ? Math.max(0, Math.ceil((attempt.endsAt - now) / 1000)) : undefined,
+    now
+  });
+  if (active) activeWorkspace?.updateSwitchUsage(attempt);
 }
 
 function openDialog(type, heading, body, buttons) {
@@ -650,10 +544,14 @@ async function finish(reason) {
 
 function tick() {
   if (isActive() && service.now() >= attempt.endsAt) void finish('time-limit');
-  if (find('#contest-phase').dataset.phase !== eventPhase(contest).toLowerCase() || service.now() >= nextBattleStart) renderBattleSchedule();
-  updateEventPhase();
-  renderBattleCountdown();
+  const phase = eventPhase(contest);
+  if (previousPhase !== phase || service.now() >= nextBattleStart) renderBattleSchedule();
+  previousPhase = phase;
   refreshSession();
+  if (timer && !isActive() && !catalog.events.some(event => event.startsAt != null && eventPhase(event) !== 'Ended')) {
+    clearInterval(timer);
+    timer = undefined;
+  }
 }
 
 function startTimer() {
@@ -679,11 +577,10 @@ async function selectEvent(nextId = eventId) {
     const existing = await service.selectContest(nextId, Boolean(user));
     if (sequence !== selectionVersion) return false;
     attempt = existing;
-    return true;
   } catch (error) {
     if (sequence !== selectionVersion) return false;
+    attempt = service.getAttempt();
     showMessage(error.message || 'Could not load your contest attempt.');
-    return false;
   } finally {
     if (sequence === selectionVersion) {
       selecting = false;
@@ -691,6 +588,7 @@ async function selectEvent(nextId = eventId) {
       startTimer();
     }
   }
+  return true;
 }
 
 function redirectToLogin() {
@@ -791,7 +689,8 @@ document.addEventListener('click', event => {
     case 'calendar': {
       const upcoming = upcomingBattles();
       const list = upcoming.map(event => `<li><strong>${html(event.title)}</strong><span>${html(battleDate.format(event.startsAt))} • ${event.durationMinutes} min</span></li>`);
-      const empty = catalogFailed ? 'The battle schedule is unavailable.' : 'No upcoming battles are scheduled.';
+      const empty = catalogStatus === 'loading' ? 'Loading the battle schedule…'
+        : catalogStatus === 'error' ? 'Could not load the battle schedule.' : 'No upcoming battles are scheduled.';
       openDialog('calendar', 'Battle Calendar', list.length ? `<ul class="battle-calendar">${list.join('')}</ul>` : `<p>${empty}</p>`, dismiss);
       break;
     }
@@ -802,8 +701,7 @@ document.addEventListener('click', event => {
       });
       break;
     case 'arena-entry': {
-      const entry = find('#contest-entry');
-      if (!entry.disabled) entry.click();
+      if (isActive()) resume();
       else if (window.location.hash !== '#featured-battle') navigate('#featured-battle');
       else find('#featured-battle').scrollIntoView({ block: 'start' });
       break;
@@ -882,9 +780,7 @@ practiceSearch.addEventListener('input', event => {
   renderProblems();
 });
 
-headerSearch.addEventListener('submit', event => {
-  event.preventDefault();
-  const query = headerSearch.querySelector('input').value.trim();
+arenaActions.searchArchive = query => {
   archiveSet = '';
   setPicker.value = '';
   filter = 'all';
@@ -901,21 +797,7 @@ headerSearch.addEventListener('submit', event => {
     focusPracticeSearch = true;
     navigate('#problems');
   }
-});
-
-document.addEventListener('keydown', event => {
-  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || document.querySelector('dialog[open]')) return;
-  event.preventDefault();
-  headerSearch.querySelector('input').focus();
-});
-
-find('.practice-tabs').addEventListener('click', event => {
-  const button = event.target.closest('[data-practice-filter]');
-  if (!button || practiceFilter === button.dataset.practiceFilter) return;
-  practiceFilter = button.dataset.practiceFilter;
-  for (const choice of button.parentElement.querySelectorAll('button')) choice.setAttribute('aria-pressed', String(choice === button));
-  renderPracticePreview();
-});
+};
 
 find('#previous-problems').addEventListener('click', () => {
   problemPage = Math.max(0, problemPage - 1);
@@ -930,6 +812,7 @@ document.addEventListener('visibilitychange', () => {
   const hidden = document.hidden;
   const newlyHidden = hidden && !wasHidden;
   wasHidden = hidden;
+  syncLiveRankings();
   if (hidden) {
     if (newlyHidden && isActive()) {
       activeWorkspace?.captureDraft();
@@ -946,7 +829,7 @@ document.addEventListener('visibilitychange', () => {
       showPendingDialog();
     }
     void judgeFinalDrafts();
-    if (!arena.hidden) renderWarpath();
+    if (!arena.hidden) renderPracticeProgress();
     if (!arena.hidden || !leaderboard.hidden || !problemView.hidden) void refreshStandings();
   }
 });
@@ -955,15 +838,16 @@ window.addEventListener('storage', event => {
   if (event.key === storageKey) {
     attempt = service.getAttempt();
     if (!problemView.hidden) renderProblems();
-    if (!arena.hidden) {
-      renderPracticePreview();
-      renderWarpath();
-    }
+    if (!arena.hidden) renderPracticeProgress();
     if (!arena.hidden || !leaderboard.hidden || !problemView.hidden) void refreshStandings();
   }
 });
 
-window.addEventListener('pagehide', () => { void activeWorkspace?.flush(); });
+window.addEventListener('pagehide', () => {
+  liveRankings.follow();
+  void activeWorkspace?.flush();
+});
+window.addEventListener('pageshow', syncLiveRankings);
 window.addEventListener('hashchange', () => void renderRoute(true));
 
 async function selectPublishedEvent(nextId) {
@@ -972,16 +856,18 @@ async function selectPublishedEvent(nextId) {
   const url = new URL(window.location.href);
   url.searchParams.set('event', eventId);
   history.replaceState(null, '', url);
+  liveRankings.follow();
+  updateDashboard({ wireUpdate: undefined });
   syncSelection();
+  renderStandings();
   if (await selectEvent()) {
     void renderRoute();
     void judgeFinalDrafts();
   }
 }
 
-for (const picker of [eventPicker, standingsPicker]) {
-  picker.addEventListener('change', () => void selectPublishedEvent(picker.value));
-}
+arenaActions.selectEvent = nextId => { void selectPublishedEvent(nextId); };
+standingsPicker.addEventListener('change', () => void selectPublishedEvent(standingsPicker.value));
 
 setPicker.addEventListener('change', () => {
   archiveSet = setPicker.value;
@@ -990,14 +876,16 @@ setPicker.addEventListener('change', () => {
 });
 
 async function initialize() {
+  renderStandings();
   const [catalogRequest, sessionRequest] = await Promise.allSettled([
     requestJson('/api/catalog'), requestJson('/api/auth/session')
   ]);
   if (catalogRequest.status === 'fulfilled') {
     catalog = catalogRequest.value;
+    catalogStatus = 'ready';
     service.adjustClock(catalog.serverTime);
   } else {
-    catalogFailed = true;
+    catalogStatus = 'error';
   }
   if (sessionRequest.status === 'fulfilled') {
     user = sessionRequest.value.user;

@@ -21,3 +21,5 @@ window.addEventListener('hashchange', () => {
 });
 
 trigger.hidden = false;
+
+export {};

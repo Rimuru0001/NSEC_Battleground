@@ -17,7 +17,7 @@ export function runChecks(source, samples, checks = [], { signal, language = 'ja
     frame.hidden = true;
     frame.title = 'Isolated code runner';
     frame.sandbox = 'allow-scripts';
-    frame.src = new URL('../runner.html', import.meta.url).href;
+    frame.src = '/runner.html';
 
     const setupFailure = language === 'python'
       ? { error: 'The Python runtime could not start.', unavailable: true }

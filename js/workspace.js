@@ -1,6 +1,5 @@
 import { starter } from './catalog.js';
 import { draftLanguage, draftSource, languageChoices } from './languages.js';
-import { mountEditorHighlight } from './editor-highlight.js';
 import { requestJson } from './service.js';
 import { difficulty, escapeHtml as html, icon } from './ui.js';
 import { mountWorkspaceOutput, outputMarkup } from './workspace-output.js';
@@ -81,29 +80,33 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
             </div>
           </div>
           <div class="editor-frame">
-            <pre class="line-numbers" aria-hidden="true"></pre>
-            <div class="editor-input">
-              <pre class="editor-highlight" aria-hidden="true"><code></code></pre>
-              <textarea class="editor" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" wrap="off" maxlength="60000" aria-label="JavaScript solution" aria-describedby="editor-help"></textarea>
-            </div>
+            <textarea class="editor" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" wrap="off" maxlength="60000" aria-label="JavaScript solution" aria-describedby="editor-help"></textarea>
+            <iframe class="monaco-frame" title="Code editor" src="/editor.html" aria-describedby="editor-help" hidden></iframe>
           </div>
           <div class="editor-actions">
             <p class="draft-state" role="status"></p>
             <div class="editor-run-actions">
               <button class="button secondary" id="run-code" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" title="Run samples (Ctrl or Command + Enter)">${icon('play')}Run samples</button>
-              <button class="button primary" id="submit-code" type="button">${icon('send')}Submit</button>
+              <button class="button primary" id="submit-code" type="button" aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter" title="Submit (Ctrl or Command + Shift + Enter)">${icon('send')}Submit</button>
             </div>
           </div>
         </section>
         ${outputMarkup(problem.samples)}
       </div>
     </div>
-    <p id="editor-help" class="sr-only">Use Tab to move between controls. Press Alt and T to indent, or Control or Command and Enter to run the samples.</p>
+    <p id="editor-help" class="sr-only">Use Tab to move between controls and Alt and T to indent. Press Control or Command and Enter to run samples. Add Shift to submit.</p>
   `;
 
-  const editor = root.querySelector('.editor');
+  const textarea = root.querySelector('.editor');
+  const frame = root.querySelector('.monaco-frame');
+  let monaco;
+  const getCode = () => monaco ? monaco.getValue() : textarea.value;
+  const setCode = value => {
+    textarea.value = value;
+    monaco?.setValue(value);
+  };
+  const focusEditor = () => monaco ? monaco.focus() : textarea.focus();
   const picker = root.querySelector('#editor-language');
-  const lines = root.querySelector('.line-numbers');
   const draftState = root.querySelector('.draft-state');
   const runtime = root.querySelector('#editor-runtime');
   const retry = root.querySelector('#retry-runtime');
@@ -118,12 +121,33 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
   const runs = new Map();
   let evaluating = false;
   let saveTimer;
-  let lineCount = 0;
   let runtimeCheck = 'pending';
   const available = new Set(['javascript', 'python']);
   const renderOutput = mountWorkspaceOutput(root, problem.samples, stop.signal);
-  const highlight = mountEditorHighlight(editor, root.querySelector('.editor-highlight'),
-    () => languageChoices[language].syntax ?? language, stop.signal);
+  const theme = new MutationObserver(() => monaco?.setTheme(document.documentElement.dataset.theme));
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  function updateEditorLanguage() {
+    const label = languageChoices[language].name + ' solution';
+    textarea.setAttribute('aria-label', label);
+    monaco?.setLanguage(language, label, language === 'javascript' ? 2 : 4);
+  }
+
+  frame.addEventListener('arena-editor-ready', event => {
+    if (stop.signal.aborted) return;
+    const value = textarea.value;
+    const focused = document.activeElement === textarea;
+    monaco = event.detail;
+    setCode(value);
+    updateEditorLanguage();
+    monaco.setTheme(document.documentElement.dataset.theme);
+    textarea.hidden = true;
+    frame.hidden = false;
+    if (focused) focusEditor();
+  }, { signal: stop.signal });
+  frame.addEventListener('arena-editor-input', onEdit, { signal: stop.signal });
+  frame.addEventListener('arena-editor-run', () => void evaluate(false), { signal: stop.signal });
+  frame.addEventListener('arena-editor-submit', () => void evaluate(true), { signal: stop.signal });
 
   picker.value = language;
   loadLanguage();
@@ -151,7 +175,7 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
     const accepted = !run && service.getProgress(attemptId)?.accepted?.[problem.id];
     const acceptedHere = accepted && (accepted.language ?? 'javascript') === language;
     renderOutput({
-      source: editor.value, usesStdin: Boolean(languageChoices[language].runtime), run,
+      source: getCode(), usesStdin: Boolean(languageChoices[language].runtime), run,
       idle: !available.has(language) ? 'Sample inputs and expected answers' : acceptedHere ? 'Accepted solution saved' : 'Ready to run'
     });
   }
@@ -170,12 +194,11 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
 
   function loadLanguage() {
     const source = draftSource(service.getProgress(attemptId), problem.id, language);
-    editor.value = source ?? starter(problem, language);
-    if (!savedSources.has(language)) savedSources.set(language, editor.value);
-    editor.setAttribute('aria-label', languageChoices[language].name + ' solution');
-    editor.scrollTop = 0;
-    editor.scrollLeft = 0;
-    refreshLines();
+    setCode(source ?? starter(problem, language));
+    if (!savedSources.has(language)) savedSources.set(language, getCode());
+    updateEditorLanguage();
+    textarea.scrollTop = 0;
+    textarea.scrollLeft = 0;
     draftState.textContent = source === undefined ? 'Autosave ready' : 'Draft saved';
     root.querySelector('#editor-file').textContent = languageChoices[language].file;
     const usesStdin = Boolean(languageChoices[language].runtime);
@@ -189,28 +212,18 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
     showRun();
   }
 
-  function refreshLines() {
-    const count = editor.value.split('\n').length;
-    if (count !== lineCount) {
-      lines.textContent = Array.from({ length: count }, (_, index) => index + 1).join('\n');
-      lineCount = count;
-    }
-    lines.scrollTop = editor.scrollTop;
-    highlight();
-  }
-
   function updateSwitchUsage(currentAttempt) {
     if (switchUsage) switchUsage.textContent = `Tab-switch warnings used: ${currentAttempt.tabSwitches} of 2. A third switch submits your contest.`;
   }
 
   function captureDraft() {
     clearTimeout(saveTimer);
-    if (editor.value !== savedSources.get(language)) service.stageDraft(attemptId, problem.id, editor.value, language);
+    if (getCode() !== savedSources.get(language)) service.stageDraft(attemptId, problem.id, getCode(), language);
   }
 
   async function flush() {
     captureDraft();
-    const source = editor.value;
+    const source = getCode();
     const savedLanguage = language;
     if (source === savedSources.get(language)) {
       if (draftState.textContent === 'Saving draft…') draftState.textContent = 'Draft saved';
@@ -219,14 +232,14 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
     try {
       const saved = await service.saveDraft({ attemptId, problemId: problem.id, source, language: savedLanguage });
       if (saved) savedSources.set(savedLanguage, source);
-      if (language !== savedLanguage || editor.value !== source) return;
+      if (language !== savedLanguage || getCode() !== source) return;
       if (saved) {
         draftState.textContent = attemptId ? 'Saved to account' : service.isPersistent() ? 'Draft saved' : 'Draft held in this page';
       } else {
         draftState.textContent = 'Attempt closed';
       }
     } catch {
-      if (language === savedLanguage && editor.value === source) {
+      if (language === savedLanguage && getCode() === source) {
         draftState.textContent = 'Draft sync failed · retrying';
         if (!stop.signal.aborted && document.visibilityState === 'visible') saveTimer = setTimeout(flush, 3000);
       }
@@ -234,14 +247,13 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
   }
 
   function onEdit() {
-    refreshLines();
     if (runs.has(language)) showRun();
     captureDraft();
     draftState.textContent = 'Saving draft…';
     saveTimer = setTimeout(flush, attemptId ? 1000 : 300);
   }
 
-  editor.addEventListener('input', onEdit);
+  textarea.addEventListener('input', onEdit);
   picker.addEventListener('change', () => {
     void flush();
     language = picker.value;
@@ -256,33 +268,31 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
       for (const pane of panes) pane.setAttribute('aria-pressed', String(pane === button));
     });
   }
-  editor.addEventListener('scroll', () => { lines.scrollTop = editor.scrollTop; }, { passive: true });
-  editor.addEventListener('keydown', event => {
+  textarea.addEventListener('keydown', event => {
     if (event.isComposing) return;
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      void evaluate(false);
+      void evaluate(event.shiftKey);
       return;
     }
     if (!event.altKey || event.key.toLowerCase() !== 't') return;
     event.preventDefault();
-    editor.setRangeText(language === 'javascript' ? '  ' : '    ', editor.selectionStart, editor.selectionEnd, 'end');
+    textarea.setRangeText(language === 'javascript' ? '  ' : '    ', textarea.selectionStart, textarea.selectionEnd, 'end');
     onEdit();
   });
   resetButton.addEventListener('click', () => {
     if (!window.confirm('Replace your current draft with the starter code?')) return;
-    editor.value = starter(problem, language);
-    refreshLines();
+    setCode(starter(problem, language));
     showRun();
     void flush();
-    editor.focus();
+    focusEditor();
   });
 
   async function evaluate(submit) {
     if (evaluating || !available.has(language)) return;
     if (submit && attemptId) captureDraft();
     else void flush();
-    const source = editor.value;
+    const source = getCode();
     function setRun(result) {
       runs.set(language, { source, ...result });
       showRun();
@@ -302,7 +312,7 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
           setRun({ label: 'Attempt closed', verdict: 'fail' });
           return;
         }
-        if (attemptId && editor.value === source) {
+        if (attemptId && getCode() === source) {
           savedSources.set(language, source);
           draftState.textContent = 'Submitted to account';
         }
@@ -344,8 +354,9 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
     captureDraft,
     updateSwitchUsage,
     destroy() {
-      stop.abort();
       void flush();
+      theme.disconnect();
+      stop.abort();
     }
   };
 }

@@ -7,10 +7,11 @@
   <meta name="description" content="Solve algorithmic challenges and compete in timed programming contests at NSEC Battleground.">
   <title>NSEC Battleground — Competitive Programming Arena</title>
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
-  <script src="./js/theme.js"></script>
+  <link rel="preload" href="./assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="./styles.css">
-  <script type="module" src="./js/menu.js"></script>
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./src/main.tsx"></script>
 </head>
 <body>
   <svg class="svg-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -29,38 +30,12 @@
     <symbol id="rotate" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6"/></symbol>
     <symbol id="arrow-right" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
     <symbol id="swords" viewBox="0 0 24 24"><path d="m14.5 17.5 3 3m-4-2 5-5M3 3l4 .5 11 11-3.5 3.5-11-11L3 3Zm6 12-2.5 2.5m0-4 4 4m-4 0-3 3m-1-2 3 3M14 8l4-4 3-.5-.5 3-4 4"/></symbol>
-    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
     <symbol id="calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></symbol>
     <symbol id="flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-5-4-6-5-12-3 2-4 5-3 8-2 0-3-1-4-2-1 2-2 4-2 6a7 7 0 0 0 7 7Z"/></symbol>
-    <symbol id="bolt" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 9-12h-7l1-8Z"/></symbol>
     <symbol id="chevron-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
   </svg>
   <a class="skip-link" href="#main">Skip to content</a>
-  <header class="header arena-header">
-    <div class="shell header-inner">
-      <a class="brand" href="#arena" aria-label="NSEC Battleground home">
-        <span class="brand-icon" aria-hidden="true">N</span>
-        <span class="brand-wordmark"><span class="brand-name">NSEC Battleground</span><small>CSE • Season 04</small></span>
-      </a>
-      <nav class="header-nav" aria-label="Main navigation">
-        <a href="#arena" data-nav="arena" aria-current="page">Arenas</a>
-        <a href="#problems" data-nav="problems">Practice</a>
-        <a href="#leaderboard" data-nav="leaderboard">Leaderboard</a>
-        <a href="#divisions" data-nav="divisions">Divisions</a>
-        <a href="#club" data-nav="club">Club</a>
-      </nav>
-      <form id="header-search" role="search">
-        <svg aria-hidden="true"><use href="#search"/></svg>
-        <input type="search" aria-label="Search all practice problems" placeholder="Search problems…">
-        <kbd aria-hidden="true">Ctrl K</kbd>
-      </form>
-      <div id="session-badge" class="session-badge"><span class="status-dot"></span><span>Arena</span></div>
-      <button id="header-entry" class="button primary" type="button" data-action="arena-entry">Enter Arena</button>
-      <button class="menu-icon-button" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu" aria-haspopup="dialog" aria-expanded="false" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
-    </div>
-  </header>
+  <header id="arena-header" class="header arena-header"></header>
   <dialog id="site-menu" class="site-menu" aria-labelledby="menu-title">
     <div class="menu-content">
       <div class="menu-heading">
@@ -97,103 +72,7 @@
   </dialog>
   <main id="main" class="arena-main" tabindex="-1">
     <p id="arena-message" class="shell notice" role="status" hidden></p>
-    <section id="arena-view" class="view" aria-label="Arena">
-      <div id="arena" class="shell arena-intro">
-        <div class="season-line"><span class="season-label">Season 04 • Techfest Qualifiers</span><span>Netaji Subhash Engineering College</span></div>
-        <h1>Code. Clash. <strong>Conquer.</strong></h1>
-        <div class="intro-bottom">
-          <p>The official competitive programming arena of NSEC CSE. Battle live, grind practice sets, and carry your division to the finals.</p>
-          <dl class="arena-stats">
-            <div><dt>Competitors</dt><dd id="arena-competitors">—</dd></div>
-            <div><dt>Published battles</dt><dd id="arena-events">—</dd></div>
-            <div><dt>Practice problems</dt><dd id="arena-practice">—</dd></div>
-          </dl>
-        </div>
-      </div>
-      <div class="live-wire"><strong>Live Wire</strong><p id="arena-wire">Loading arena updates…</p></div>
-      <div class="shell dashboard">
-        <div class="dashboard-main">
-          <section id="featured-battle" class="battle-card" aria-labelledby="featured-heading" tabindex="-1">
-            <div class="battle-main">
-              <div class="battle-labels">
-                <span class="kicker" id="contest-phase" hidden></span><span class="outline-label">Featured Battle</span>
-                <label class="sr-only" for="event-picker">Choose an event</label>
-                <select id="event-picker" class="catalog-select" hidden></select>
-              </div>
-              <h2 id="featured-heading"><span id="contest-title">Contests</span></h2>
-              <div class="contest-details" aria-label="Contest details">
-                <span hidden><span id="contest-size"></span></span>
-                <span hidden><span id="contest-duration"></span></span>
-                <span id="contest-window" hidden></span>
-              </div>
-              <div class="battle-meta">
-                <div id="battle-countdown" class="battle-clock" aria-label="Contest countdown" hidden>
-                  <div><strong data-clock="hours">00</strong><small>Hrs</small></div><span aria-hidden="true">:</span>
-                  <div><strong data-clock="minutes">00</strong><small>Min</small></div><span aria-hidden="true">:</span>
-                  <div><strong data-clock="seconds">00</strong><small>Sec</small></div>
-                </div>
-                <p id="battle-note">Loading published contests…</p>
-              </div>
-              <div class="battle-actions">
-                <button id="contest-entry" class="button primary" data-action="contest" type="button" disabled><svg aria-hidden="true"><use href="#swords"/></svg><span>Join Battle Now</span></button>
-                <a class="button secondary" href="#leaderboard"><svg aria-hidden="true"><use href="#eye"/></svg>Spectate</a>
-              </div>
-            </div>
-            <section class="division-panel" id="divisions" aria-labelledby="division-heading" tabindex="-1">
-              <h3 id="division-heading">Division Standings</h3>
-              <ul>
-                <li><span>A</span>CSE-A Glitch <small aria-label="No score available">—</small></li>
-                <li><span>B</span>CSE-B Kernel <small aria-label="No score available">—</small></li>
-                <li><span>C</span>CSE-C Stack <small aria-label="No score available">—</small></li>
-              </ul>
-              <div class="division-note"><svg aria-hidden="true"><use href="#trophy"/></svg><p><strong>Division scores</strong><small>Standings are unavailable.</small></p></div>
-            </section>
-          </section>
-          <section aria-labelledby="upcoming-heading">
-            <div class="dashboard-heading">
-              <h2 id="upcoming-heading">Upcoming Battles</h2>
-              <button class="dashboard-link" type="button" data-action="calendar">View calendar <svg aria-hidden="true"><use href="#calendar"/></svg></button>
-            </div>
-            <div id="upcoming-battles" class="upcoming-battles"></div>
-          </section>
-          <section id="practice-preview" class="dashboard-card" aria-labelledby="practice-heading">
-            <div class="dashboard-heading">
-              <h2 id="practice-heading">Practice Grounds</h2>
-              <a class="dashboard-link accent-link" href="#problems"><span id="practice-archive-label">View all problems</span><svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
-            </div>
-            <div class="practice-tabs" role="group" aria-label="Practice difficulty">
-              <button type="button" data-practice-filter="all" aria-pressed="true">All</button>
-              <button type="button" data-practice-filter="easy" aria-pressed="false">Easy</button>
-              <button type="button" data-practice-filter="medium" aria-pressed="false">Medium</button>
-              <button type="button" data-practice-filter="hard" aria-pressed="false">Hard</button>
-            </div>
-            <ul id="practice-preview-rows" class="practice-rows" aria-live="polite"></ul>
-          </section>
-        </div>
-        <aside class="dashboard-sidebar" aria-label="Standings and progress">
-          <section class="dashboard-card season-standings" aria-labelledby="season-standings-heading">
-            <div class="dashboard-heading"><h2 id="season-standings-heading"><svg aria-hidden="true"><use href="#trophy"/></svg>Season Leaderboard</h2><span class="outline-label">NSEC CSE</span></div>
-            <p id="season-standings-event" class="season-standings-event" hidden></p>
-            <ol id="season-standings-rows" class="season-ranks"></ol>
-            <div id="season-personal" class="season-personal"></div>
-            <a class="button secondary" href="#leaderboard">Full Rankings</a>
-          </section>
-          <section class="dashboard-card warpath" aria-labelledby="warpath-heading">
-            <div class="dashboard-heading"><h2 id="warpath-heading"><svg aria-hidden="true"><use href="#flame"/></svg>Your Warpath</h2></div>
-            <ol id="warpath-week" class="warpath-week" aria-label="Practice activity this week"></ol>
-            <p id="warpath-note">Solve a practice problem to start your streak.</p>
-            <progress id="warpath-progress" aria-label="Practice catalog completion" max="1" value="0"></progress>
-            <div class="warpath-caption"><strong>Practice progress</strong><span id="warpath-count">0 solved</span></div>
-          </section>
-          <section class="finals-card" aria-labelledby="finals-heading">
-            <p class="finals-label">NSEC Techfest • Finals</p>
-            <h2 id="finals-heading">Code Clash Finals</h2>
-            <p>Follow published battles and check the contest schedule.</p>
-            <button class="button" type="button" data-action="calendar">View battle calendar</button>
-          </section>
-        </aside>
-      </div>
-    </section>
+    <section id="arena-view" class="view" aria-label="Arena"></section>
     <section id="problem-view" class="shell view" hidden aria-labelledby="problems-heading">
       <div class="arena-grid">
         <div class="problem-section">
@@ -297,6 +176,5 @@
       </div>
     </form>
   </dialog>
-  <p id="announcement" class="sr-only" role="status"></p>
 </body>
 </html>

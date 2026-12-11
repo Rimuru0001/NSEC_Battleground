@@ -1,4 +1,5 @@
 import { defaultLanguage, draftLanguage, draftSource, languageChoices, updateDraft } from './languages.js';
+import { localDay } from './practice-days.js';
 
 export const storageKey = 'nsec-battleground-v1';
 
@@ -167,7 +168,16 @@ export function createArenaService(browserStorage) {
 
     recordAccepted({ attemptId, problemId, source, language = defaultLanguage }) {
       const state = read();
-      if (!attemptId) state.practice.accepted[problemId] = { source, language, acceptedAt: Date.now() };
+      if (!attemptId) {
+        const now = Date.now();
+        const days = new Set(Array.isArray(state.practice.activeDays) ? state.practice.activeDays : []);
+        // Preserve dates from older drafts before a new acceptance replaces the solution.
+        const previous = state.practice.accepted[problemId]?.acceptedAt;
+        if (Number.isFinite(previous)) days.add(localDay(new Date(previous)));
+        days.add(localDay(new Date(now)));
+        state.practice.activeDays = [...days];
+        state.practice.accepted[problemId] = { source, language, acceptedAt: now };
+      }
       else {
         const submission = attempt?.submissions[problemId];
         if (attempt?.id !== attemptId || submission?.source !== source || (submission.language ?? defaultLanguage) !== language) return false;
@@ -194,9 +204,9 @@ export function createArenaService(browserStorage) {
       return progressFor(attempt);
     },
 
-    async loadStandings(eventId) {
+    async loadStandings(eventId, { publish = true } = {}) {
       const path = '/api/leaderboard?event=' + encodeURIComponent(eventId);
-      if (attempt?.contestId === eventId) {
+      if (publish && attempt?.contestId === eventId) {
         const { accepted } = progressFor(attempt);
         const { standings } = await requestJson(path, {
           method: 'POST', body: { attemptId: attempt.id, accepted: Object.keys(accepted) }
