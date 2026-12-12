@@ -34,7 +34,9 @@
 .set-challenge-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }
 .set-challenge-list li + li { border-top: 1px solid var(--border); }
 .set-challenge-list span { min-width: 0; overflow-wrap: anywhere; }
+.set-challenge-list small { display: block; }
 .set-challenge-list .admin-actions { display: flex; gap: 6px; }
+.set-challenge-panel { min-width: 0; margin: 0; padding: 0; border: 0; }
 .test-case { min-width: 0; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: start; gap: 8px; border: 0; margin: 0 0 10px; padding: 0; }
 .test-case textarea { min-height: 48px; }
 .test-case .button { align-self: start; margin-top: 22px; }

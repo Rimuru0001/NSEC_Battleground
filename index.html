@@ -48,7 +48,7 @@
         <a href="#arena" data-nav="arena" aria-current="page"><svg aria-hidden="true"><use href="#grid"/></svg>Arenas</a>
         <a href="#problems" data-nav="problems"><svg aria-hidden="true"><use href="#code"/></svg>Practice</a>
         <a href="#leaderboard" data-nav="leaderboard"><svg aria-hidden="true"><use href="#trophy"/></svg>Leaderboard</a>
-        <a href="#divisions" data-nav="divisions"><svg aria-hidden="true"><use href="#layers"/></svg>Divisions</a>
+        <a href="#event-leaderboard" data-nav="event-leaderboard"><svg aria-hidden="true"><use href="#flag"/></svg>Event Rankings</a>
         <a href="#club" data-nav="club"><svg aria-hidden="true"><use href="#flag"/></svg>Club</a>
       </nav>
       <div class="menu-links menu-preferences">
@@ -76,44 +76,62 @@
     <section id="problem-view" class="shell view" hidden aria-labelledby="problems-heading">
       <div class="arena-grid">
         <div class="problem-section">
-          <div class="section-heading problem-section-heading"><h2 id="problems-heading">Problems</h2></div>
+          <div class="section-heading problem-section-heading"><h2 id="problems-heading">Problems</h2>
+            <button id="open-contest-workspace" class="button secondary" type="button" data-action="contest" hidden>Resume Contest</button>
+          </div>
           <div class="problem-card">
             <div class="catalog-picker" hidden>
               <label for="set-picker">Problem set</label><select id="set-picker" class="catalog-select"></select>
-              <a id="codeforces-link" class="challenge-link" href="https://codeforces.com/problemset" target="_blank" rel="noopener noreferrer" hidden>Codeforces problemset ↗</a>
             </div>
-            <div class="filters">
-              <div class="filter-tabs" role="group" aria-label="Difficulty">
-                <button data-filter="all" aria-pressed="true">All</button>
-                <button data-filter="easy" aria-pressed="false">Easy</button>
-                <button data-filter="medium" aria-pressed="false">Medium</button>
-                <button data-filter="hard" aria-pressed="false">Hard</button>
+            <section id="linked-practice" class="linked-practice" hidden aria-labelledby="linked-practice-heading">
+              <h3 id="linked-practice-heading"></h3>
+              <form id="linked-practice-form">
+                <label for="linked-practice-url">Public practice problem URL</label>
+                <div class="linked-practice-actions">
+                  <input type="url" id="linked-practice-url" required maxlength="600">
+                  <button class="button primary" type="submit">Open Workspace</button>
+                </div>
+                <p id="linked-practice-error" role="alert" hidden></p>
+              </form>
+              <section id="linked-practice-recent" aria-labelledby="linked-practice-recent-heading" hidden>
+                <h4 id="linked-practice-recent-heading">Recent workspaces</h4>
+                <ul id="linked-practice-recent-links"></ul>
+              </section>
+            </section>
+            <div id="practice-table-region">
+              <div class="filters">
+                <div class="filter-tabs" role="group" aria-label="Difficulty">
+                  <button data-filter="all" aria-pressed="true">All</button>
+                  <button data-filter="easy" aria-pressed="false">Easy</button>
+                  <button data-filter="medium" aria-pressed="false">Medium</button>
+                  <button data-filter="hard" aria-pressed="false">Hard</button>
+                </div>
+                <label class="search"><svg><use href="#search"/></svg><input id="problem-search" type="search" placeholder="Search problems" aria-label="Search problems"></label>
               </div>
-              <label class="search"><svg><use href="#search"/></svg><input id="problem-search" type="search" placeholder="Search problems" aria-label="Search problems"></label>
-            </div>
-            <div class="table-scroll">
-              <table class="problems-table">
-                <thead><tr><th scope="col" class="problem-status" id="problem-status-heading">Status</th><th scope="col">Challenge</th><th scope="col">Difficulty</th><th scope="col" class="points" id="problem-points-heading">Points</th></tr></thead>
-                <tbody id="problem-rows"></tbody>
-              </table>
-            </div>
-            <div class="problem-table-footer">
-              <p class="table-count" id="problem-count" aria-live="polite"></p>
-              <nav id="problem-pages" aria-label="Problem pages" hidden>
-                <button class="button subtle" id="previous-problems" type="button">Previous</button>
-                <button class="button subtle" id="next-problems" type="button">Next</button>
-              </nav>
+              <div class="table-scroll">
+                <table class="problems-table">
+                  <thead><tr><th scope="col" class="problem-status" id="problem-status-heading">Status</th><th scope="col">Challenge</th><th scope="col">Difficulty</th><th scope="col" class="points" id="problem-points-heading">Points</th></tr></thead>
+                  <tbody id="problem-rows"></tbody>
+                </table>
+              </div>
+              <div class="problem-table-footer">
+                <p class="table-count" id="problem-count" aria-live="polite"></p>
+                <nav id="problem-pages" aria-label="Problem pages" hidden>
+                  <button class="button subtle" id="previous-problems" type="button">Previous</button>
+                  <button class="button subtle" id="next-problems" type="button">Next</button>
+                </nav>
+              </div>
             </div>
           </div>
         </div>
-        <aside class="arena-sidebar" aria-label="Contest information">
+        <aside class="arena-sidebar" aria-label="Standings and rules">
           <section class="sidebar-card">
             <div class="card-heading"><span class="card-icon"><svg><use href="#trophy"/></svg></span><div><h2>Leaderboard</h2><p id="sidebar-standings-label" hidden></p></div></div>
             <ol id="rank-preview" class="rank-list"></ol>
-            <a href="#leaderboard" class="standings-link">View leaderboard <svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
+            <a id="problem-standings-link" href="#leaderboard" class="standings-link">View leaderboard <svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
           </section>
           <section class="sidebar-card rule-card">
-            <div class="card-heading"><span class="card-icon"><svg><use href="#shield"/></svg></span><div><h2>Tab-switch rules</h2><p>Switching tabs twice triggers warnings. The third switch submits your contest.</p></div></div>
+            <div class="card-heading"><span class="card-icon"><svg><use href="#shield"/></svg></span><div><h2>Contest Rules</h2><p id="contest-switch-rules"></p></div></div>
           </section>
         </aside>
       </div>
@@ -123,16 +141,20 @@
         <div>
           <p class="eyebrow" id="standings-event" hidden></p>
           <h1 id="leaderboard-heading">Leaderboard</h1>
-          <p>Scores from contest submissions.</p>
+          <p id="standings-description">Points earned by solving practice problems.</p>
         </div>
         <div id="standings-picker-field" hidden>
           <label for="standings-picker">Contest</label>
           <select id="standings-picker" class="catalog-select"></select>
         </div>
       </div>
+      <nav class="standings-nav" aria-label="Leaderboard type">
+        <a href="#leaderboard" class="button secondary" id="practice-standings-tab">Practice</a>
+        <a href="#event-leaderboard" class="button secondary" id="event-standings-tab">Events</a>
+      </nav>
       <div class="leaderboard-card table-scroll">
         <table class="leaderboard-table">
-          <thead><tr><th scope="col">Rank</th><th scope="col">Competitor</th><th scope="col">Solved</th><th scope="col">Score</th></tr></thead>
+          <thead><tr><th scope="col">Rank</th><th scope="col">Competitor</th><th scope="col">Stream</th><th scope="col">Year of study</th><th scope="col">Solved</th><th scope="col">Score</th></tr></thead>
           <tbody id="leaderboard-rows"></tbody>
         </table>
       </div>
@@ -167,7 +189,7 @@
         </div>
         <label>Name <input name="name" autocomplete="name" maxlength="80" required autofocus></label>
         <label>Display name <input name="displayName" autocomplete="nickname" maxlength="80" aria-describedby="display-name-help"></label>
-        <small id="display-name-help">Shown as an @displayname under your name in contest standings.</small>
+        <small id="display-name-help">Shown as an @displayname under your name on the leaderboards.</small>
         <label>Student ID <input name="studentId" maxlength="80"></label>
         <label>Stream <input name="stream" maxlength="80"></label>
         <label>Year of Study <input name="yearOfStudy" type="number" min="1" step="1" inputmode="numeric"></label>

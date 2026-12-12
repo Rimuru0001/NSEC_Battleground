@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { arenaActions, type DashboardState, type Difficulty } from './state';
-import { CompetitorStat, Leaderboard } from './Leaderboard';
+import { CompetitorStat, Leaderboard, RankPreview } from './Leaderboard';
 import { battleDate, CardHeading, DifficultyBadge, formatNumber, Icon, problemCount, Skeleton, SkeletonList, Stat } from './ui';
 import { warpath } from './warpath';
 
@@ -27,7 +27,7 @@ export function Hero({ state }: { state: DashboardState }) {
     <div className="intro-copy">
       <div className="season-line"><span className="season-label">Season 04 • Techfest Qualifiers</span><span>Netaji Subhash Engineering College</span></div>
       <h1>Code. Clash. <strong>Conquer.</strong></h1>
-      <p>The official competitive programming arena of NSEC CSE. Battle live, grind practice sets, and carry your division to the finals.</p>
+      <p>The official competitive programming arena of NSEC CSE. Compete in live events and earn points by solving practice problems.</p>
     </div>
     <div className="intro-aside">
       {status === 'loading' ? <div className="hero-battle hero-battle-loading" aria-hidden="true"><Skeleton /></div>
@@ -57,18 +57,6 @@ function LiveWire({ state }: { state: DashboardState }) {
   return <div className="live-wire"><strong id="live-wire-heading">Live Wire</strong>
     <div id="arena-wire" role="region" aria-labelledby="live-wire-heading" tabIndex={0}>{message}</div>
   </div>;
-}
-
-function DivisionStandings() {
-  return <section className="division-panel" id="divisions" aria-labelledby="division-heading" tabIndex={-1}>
-    <h3 id="division-heading">Division Standings</h3>
-    <ul>
-      <li><span aria-hidden="true">A</span>CSE-A Glitch</li>
-      <li><span aria-hidden="true">B</span>CSE-B Kernel</li>
-      <li><span aria-hidden="true">C</span>CSE-C Stack</li>
-    </ul>
-    <div className="division-note"><Icon name="trophy" /><p>Division scores haven’t been posted yet.</p></div>
-  </section>;
 }
 
 export function FeaturedBattle({ state }: { state: DashboardState }) {
@@ -106,10 +94,13 @@ export function FeaturedBattle({ state }: { state: DashboardState }) {
       {(active || hasResult || canJoin || event) && <div className="battle-actions">
         {(active || hasResult || canJoin) && <button id="contest-entry" className={`button ${hasResult ? 'secondary' : 'primary'}`}
           data-action="contest" type="button" disabled={selecting}><Icon name="swords" />{buttonLabel}</button>}
-        {event && <a id="contest-rankings" className="button secondary" href="#leaderboard"><Icon name="trophy" />View Rankings</a>}
+        {event && <a id="contest-rankings" className="button secondary" href="#event-leaderboard" data-event-standings><Icon name="trophy" />View Rankings</a>}
       </div>}
     </div>
-    <DivisionStandings />
+    <section className="featured-standings" aria-labelledby="featured-standings-heading">
+      <h3 id="featured-standings-heading">Event Standings</h3>
+      <ol className="rank-list"><RankPreview ranks={state.featuredRanks} empty={event ? 'No participants yet.' : 'No event selected.'} /></ol>
+    </section>
   </section>;
 }
 
@@ -137,7 +128,7 @@ export function PracticeGrounds({ state }: { state: DashboardState }) {
   const visible = state.problems.filter(problem => filter === 'All' || problem.difficulty === filter).slice(0, 4);
   const empty = state.status === 'error' ? 'Could not load practice problems. Reload the page to try again.'
     : state.problems.length ? 'No problems at this difficulty. Try another filter.' : 'New practice problems will appear here when they’re published.';
-  return <section id="practice-preview" className="dashboard-card" aria-labelledby="practice-heading" hidden={state.active}>
+  return <section id="practice-preview" className="dashboard-card" aria-labelledby="practice-heading">
     <CardHeading id="practice-heading" title="Practice Grounds">
       <a className="dashboard-link accent-link" href="#problems">
         <span id="practice-archive-label">{state.problems.length ? `View ${problemCount(state.problems.length)}` : 'View all problems'}</span><Icon name="arrow-right" />
@@ -204,7 +195,8 @@ export function Dashboard({ state }: { state: DashboardState }) {
         <PracticeGrounds state={state} />
       </div>
       <aside className="dashboard-sidebar" aria-label="Standings and progress">
-        <Leaderboard state={state} />
+        <Leaderboard ranks={state.ranks} featuredRanks={state.featuredRanks} tableRanks={state.tableRanks}
+          contestProblems={state.contestProblems} eventBoard={state.view === 'event-leaderboard'} />
         <Warpath state={state} />
         <section className="finals-card" aria-labelledby="finals-heading">
           <p className="finals-label">NSEC Techfest • Finals</p>

@@ -1,6 +1,7 @@
+import { codeforcesPractice, searchCodeforces } from './codeforces-search.js';
 import { escapeHtml as html } from './ui.js';
 import { requestJson } from './service.js';
-import { eventProblems } from './event-problems.js';
+import { eventProblems, setProblems } from './event-problems.js';
 
 const find = selector => document.querySelector(selector);
 const adminPanel = find('#admin-panel');
@@ -21,6 +22,7 @@ let deletingId;
 let state;
 let setChallenges;
 let editingChallenge;
+let codeforcesPicker;
 let editingEventStart;
 const scheduleFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const api = (path, method = 'GET', body) => requestJson('/api/admin/' + path, { method, body });
@@ -150,10 +152,10 @@ function render() {
   find('#admin-items').innerHTML = catalog[section].map(item => {
     const set = catalog.sets.find(entry => entry.id === item.setId);
     const detail = section === 'sets'
-      ? catalog.problems.filter(problem => problem.setId === item.id).length
+      ? setProblems(item, catalog.problems).length + (item.codeforcesProblems?.length ?? 0)
       : set?.title ?? '—';
     const meta = section === 'events' ? publication(item) + item.durationMinutes + ' min · ' +
-      eventProblems(item, catalog.problems).length + ' problems' + eventSchedule(item)
+      eventProblems(item, catalog.problems, catalog.sets).length + ' problems' + eventSchedule(item)
       : section === 'sets' ? publication(item) : html(item.difficulty) + ' · ' + item.points + ' pts';
     return `<tr>
       <td>${html(item.title)}</td><td>${html(detail)}</td><td>${meta}</td>
@@ -255,32 +257,207 @@ function saveEntry(entries, item) {
   else entries.push(item);
 }
 
+function removeSharedChallenge(set, problemId) {
+  if (!set?.sharedChallengeIds?.includes(problemId)) return;
+  set.sharedChallengeIds = set.sharedChallengeIds.filter(id => id !== problemId);
+  if (!set.sharedChallengeIds.length) delete set.sharedChallengeIds;
+}
+
 function renderSetChallenges() {
   const saved = new Set(state.catalog.problems.map(problem => problem.id));
-  find('#set-challenge-list').innerHTML = setChallenges.map(({ id, title }) => `
-    <li><span>${html(title)}</span><div class="admin-actions">
-      <button class="button subtle" type="button" data-edit-set-challenge="${html(id)}" aria-label="Edit ${html(title)}">Edit</button>
-      ${saved.has(id) ? '' : `<button class="button subtle" type="button" data-discard-set-challenge="${html(id)}" aria-label="Discard ${html(title)}">Discard</button>`}
-    </div></li>`).join('');
+  find('#set-challenge-list').innerHTML = setChallenges.map(({ id, title, setId, codeforces, letter }) => {
+    const shared = codeforces || (setId && setId !== activeId);
+    const label = html(title);
+    const discard = shared || !saved.has(id)
+      ? `<button class="button subtle" type="button" data-discard-set-challenge="${html(id)}" aria-label="${shared ? 'Remove ' + label + ' from this set' : 'Discard ' + label}">${shared ? 'Remove' : 'Discard'}</button>` : '';
+    const edit = shared ? '' : `<button class="button subtle" type="button" data-edit-set-challenge="${html(id)}" aria-label="Edit ${label}">Edit</button>`;
+    return `<li><span>${label}${codeforces ? `<small class="admin-hint">Codeforces ${html(letter)} · Practice</small>`
+      : shared ? '<small class="admin-hint">Existing challenge</small>' : ''}</span>
+      <div class="admin-actions">${edit}${discard}</div></li>`;
+  }).join('');
   find('#set-challenge-empty').hidden = setChallenges.length > 0;
 }
 
+function availableChallengeOptions(query, selected) {
+  const { sets, problems } = state.catalog;
+  const setTitles = new Map(sets.map(set => [set.id, set.title]));
+  const choices = new Map();
+  for (const problem of problems) {
+    const setTitle = setTitles.get(problem.setId) ?? '';
+    if (selected.has(problem.id) || ![problem.title, setTitle].some(text => text.toLowerCase().includes(query))) continue;
+    const options = choices.get(problem.setId) ?? [];
+    options.push(`<option value="${html(problem.id)}">${html(problem.title)}</option>`);
+    choices.set(problem.setId, options);
+  }
+  return `<option value="">${choices.size ? 'Choose a challenge' : 'No available challenges match'}</option>` +
+    [...choices].map(([id, options]) => `<optgroup label="${html(setTitles.get(id))}">${options.join('')}</optgroup>`).join('');
+}
+
+function setupCodeforcesPicker(selected) {
+  const panel = find('#codeforces-set-challenge-fields');
+  const search = find('#search-codeforces-challenges');
+  const picker = setChallengeForm.elements.codeforcesChallenge;
+  const status = find('#codeforces-challenge-status');
+  const previous = find('#previous-codeforces-challenges');
+  const next = find('#next-codeforces-challenges');
+  const retry = find('#retry-codeforces-challenges');
+  const save = find('#save-set-challenge');
+  let page = 1;
+  let timer;
+  let controller;
+  let choices = new Map();
+
+  function cancel() {
+    clearTimeout(timer);
+    controller?.abort();
+  }
+
+  async function load(requestedPage) {
+    cancel();
+    const request = controller = new AbortController();
+    choices = new Map();
+    picker.innerHTML = '<option value="">Loading problems…</option>';
+    previous.disabled = next.disabled = save.disabled = true;
+    retry.hidden = true;
+    status.textContent = '';
+    try {
+      const results = await searchCodeforces(search.value, requestedPage, { signal: request.signal });
+      if (request.signal.aborted || panel.hidden || !setChallengeDialog.open) return;
+      page = results.page;
+      choices = new Map(results.problems.map(codeforcesPractice).map(problem => [problem.id, problem]));
+      picker.innerHTML = '<option value="">Choose a Codeforces problem</option>' + [...choices.values()].map(problem =>
+        `<option value="${html(problem.id)}"${selected.has(problem.id) ? ' disabled' : ''}>${html(problem.letter + ' · ' + problem.title)}${problem.rating == null ? '' : ' · ' + problem.rating}${selected.has(problem.id) ? ' · In this set' : ''}</option>`).join('');
+      status.textContent = results.total ? 'Page ' + page + ' of ' + Math.ceil(results.total / results.limit)
+        : 'No Codeforces problems match this search.';
+      previous.disabled = page <= 1;
+      next.disabled = page * results.limit >= results.total;
+    } catch {
+      if (request.signal.aborted || panel.hidden || !setChallengeDialog.open) return;
+      picker.innerHTML = '<option value="">Search unavailable</option>';
+      status.textContent = 'Could not load Codeforces problems.';
+      retry.hidden = false;
+    }
+  }
+
+  search.addEventListener('input', () => {
+    cancel();
+    picker.value = '';
+    save.disabled = previous.disabled = next.disabled = true;
+    timer = setTimeout(() => void load(1), 180);
+  });
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void load(1);
+    }
+  });
+  picker.addEventListener('change', () => { save.disabled = !picker.value; });
+  previous.addEventListener('click', () => void load(page - 1));
+  next.addEventListener('click', () => void load(page + 1));
+  retry.addEventListener('click', () => void load(page));
+  return { load: () => void load(1), cancel, get: () => choices.get(picker.value) };
+}
+
+setChallengeDialog.addEventListener('close', () => {
+  if (!setChallengeDialog.open) codeforcesPicker?.cancel();
+});
+
 function editSetChallenge(id) {
+  codeforcesPicker?.cancel();
   editingChallenge = setChallenges.find(challenge => challenge.id === id);
   const item = editingChallenge ?? {};
+  find('#set-challenge-modes').hidden = Boolean(id);
   find('#set-challenge-heading').textContent = id ? 'Edit Challenge' : 'Add Challenge';
   find('#save-set-challenge').textContent = id ? 'Update Challenge' : 'Add to Set';
-  find('#set-challenge-fields').innerHTML = input('title', 'Title', item.title, 'maxlength="80" required') + challengeFields(item);
+  find('#set-challenge-fields').innerHTML = `
+    <fieldset id="existing-set-challenge-fields" class="admin-fields set-challenge-panel" hidden disabled>
+      <legend class="sr-only">Add an existing challenge</legend>
+      <label class="wide">Search existing challenges
+        <input id="search-set-challenges" type="search" placeholder="Challenge or problem set name">
+      </label>
+      <label class="wide">Available challenges
+        <select name="existingChallenge" required></select>
+      </label>
+      <p class="wide admin-hint">Students keep the same solve and points across problem sets.</p>
+    </fieldset>
+    <fieldset id="codeforces-set-challenge-fields" class="admin-fields set-challenge-panel" hidden disabled>
+      <legend class="sr-only">Add from Codeforces</legend>
+      <label class="wide">Search Codeforces
+        <input id="search-codeforces-challenges" type="search" maxlength="150" placeholder="Problem ID, title, or tag">
+      </label>
+      <label class="wide">Codeforces problems
+        <select name="codeforcesChallenge" required></select>
+      </label>
+      <div class="wide admin-actions">
+        <button id="previous-codeforces-challenges" class="button subtle" type="button" disabled>Previous</button>
+        <button id="next-codeforces-challenges" class="button subtle" type="button" disabled>Next</button>
+        <button id="retry-codeforces-challenges" class="button subtle" type="button" hidden>Retry</button>
+      </div>
+      <p id="codeforces-challenge-status" class="wide admin-hint" role="status"></p>
+      <p class="wide admin-hint">Students open these problems in the arena and run public examples. Scored events use arena challenges.</p>
+    </fieldset>
+    <fieldset id="custom-set-challenge-fields" class="admin-fields set-challenge-panel">
+      <legend class="sr-only">Custom challenge</legend>
+      ${input('title', 'Title', item.title, 'maxlength="80" required') + challengeFields(item)}
+    </fieldset>`;
+  const selected = new Set(setChallenges.map(challenge => challenge.id));
+  codeforcesPicker = setupCodeforcesPicker(selected);
+  const search = find('#search-set-challenges');
+  const picker = setChallengeForm.elements.existingChallenge;
+  function updatePicker() {
+    const previous = picker.value;
+    picker.innerHTML = availableChallengeOptions(search.value.trim().toLowerCase(), selected);
+    picker.value = [...picker.options].some(option => option.value === previous) ? previous : '';
+    picker.disabled = picker.options.length === 1;
+    if (!find('#existing-set-challenge-fields').hidden) find('#save-set-challenge').disabled = !picker.value;
+  }
+  search.addEventListener('input', updatePicker);
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.preventDefault();
+  });
+  picker.addEventListener('change', () => { find('#save-set-challenge').disabled = !picker.value; });
+  updatePicker();
   setChallengeForm.querySelectorAll('[data-test-kind]').forEach(updateTestButtons);
-  message('', '#set-challenge-error');
   setChallengeDialog.showModal();
-  setChallengeForm.elements.title.focus();
+  setChallengeMode(!id && !picker.disabled ? 'existing' : 'custom');
+}
+
+function setChallengeMode(mode) {
+  const panels = {
+    existing: find('#existing-set-challenge-fields'),
+    codeforces: find('#codeforces-set-challenge-fields'),
+    custom: find('#custom-set-challenge-fields')
+  };
+  const openCodeforces = mode === 'codeforces' && panels.codeforces.hidden;
+  for (const [name, panel] of Object.entries(panels)) panel.hidden = panel.disabled = name !== mode;
+  if (mode === 'existing') {
+    const picker = setChallengeForm.elements.existingChallenge;
+    picker.disabled = picker.options.length === 1;
+  }
+  for (const button of find('#set-challenge-modes').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.setChallengeMode === mode));
+  }
+  find('#save-set-challenge').disabled = mode === 'existing' ? !setChallengeForm.elements.existingChallenge.value
+    : mode === 'codeforces' && !setChallengeForm.elements.codeforcesChallenge.value;
+  message('', '#set-challenge-error');
+  if (openCodeforces) codeforcesPicker.load();
+  if (mode !== 'codeforces') codeforcesPicker.cancel();
+  panels[mode].querySelector('input').focus();
 }
 
 setChallengeForm.addEventListener('submit', event => {
   event.preventDefault();
   try {
-    const challenge = readChallenge(setChallengeForm, editingChallenge);
+    let challenge;
+    if (!find('#codeforces-set-challenge-fields').hidden) {
+      challenge = codeforcesPicker.get();
+      if (!challenge || setChallenges.some(problem => problem.id === challenge.id)) throw new Error('Choose an available Codeforces problem.');
+    } else if (!find('#custom-set-challenge-fields').hidden) challenge = readChallenge(setChallengeForm, editingChallenge);
+    else {
+      const id = setChallengeForm.elements.existingChallenge.value;
+      challenge = state.catalog.problems.find(problem => problem.id === id);
+      if (!challenge || setChallenges.some(problem => problem.id === id)) throw new Error('Choose an available challenge.');
+    }
     saveEntry(setChallenges, challenge);
     setChallengeDialog.close();
     renderSetChallenges();
@@ -345,17 +522,9 @@ function setupEventChallenges(item) {
     const selected = new Set(Array.from(list.children, row => row.dataset.eventProblem));
     const selectedOption = picker.value;
     const query = search.value.trim().toLowerCase();
-    const choices = new Map();
-    for (const problem of problems) {
-      if (selected.has(problem.id) || ![problem.title, setTitles.get(problem.setId)].some(text => text.toLowerCase().includes(query))) continue;
-      const options = choices.get(problem.setId) ?? [];
-      options.push(`<option value="${html(problem.id)}">${html(problem.title)}</option>`);
-      choices.set(problem.setId, options);
-    }
-    picker.innerHTML = `<option value="">${choices.size ? 'Choose a challenge' : 'No available challenges match'}</option>` +
-      [...choices].map(([id, options]) => `<optgroup label="${html(setTitles.get(id))}">${options.join('')}</optgroup>`).join('');
+    picker.innerHTML = availableChallengeOptions(query, selected);
     picker.value = [...picker.options].some(option => option.value === selectedOption) ? selectedOption : '';
-    picker.disabled = !choices.size;
+    picker.disabled = picker.options.length === 1;
     add.disabled = !picker.value;
     count.textContent = selected.size + (selected.size === 1 ? ' challenge selected' : ' challenges selected');
   }
@@ -363,7 +532,7 @@ function setupEventChallenges(item) {
   function toggleRows() {
     panel.hidden = panel.disabled = !customChallenges.checked;
     if (customChallenges.checked && !initialized) {
-      list.innerHTML = eventProblems({ ...item, setId: setId.value }, problems).map(challengeRow).join('');
+      list.innerHTML = eventProblems({ ...item, setId: setId.value }, problems, sets).map(challengeRow).join('');
       updatePicker();
       initialized = true;
     }
@@ -414,6 +583,11 @@ function edit(id, hostNow = false) {
     fields += input('startsAt', 'Opens (local time)', localInput(item.startsAt), 'type="datetime-local"');
     fields += '<p id="event-close-preview" class="wide admin-hint" role="status"></p>';
     fields += '<p class="wide admin-hint">Closing time is calculated from the opening time and time limit. Schedule changes also update attempts in progress.</p>';
+    fields += `<fieldset class="wide set-challenges">
+      <legend>Rules</legend>
+      <label class="check-label"><input type="checkbox" name="tabSwitchRule" ${previous && item.tabSwitchRule !== false ? 'checked' : ''}>Automatically submit on the third tab switch</label>
+      <p class="admin-hint">The first two switches trigger warnings. Changes apply to new attempts.</p>
+    </fieldset>`;
     fields += eventChallengeFields();
   } else if (section === 'sets') {
     fields += textarea('description', 'Description', item.description, 'maxlength="280"');
@@ -436,7 +610,10 @@ function edit(id, hostNow = false) {
     setupEventChallenges(item);
   }
   if (section === 'sets') {
-    setChallenges = state.catalog.problems.filter(problem => problem.setId === id);
+    setChallenges = [
+      ...setProblems({ ...item, id }, state.catalog.problems),
+      ...(item.codeforcesProblems ?? []).map(codeforcesPractice)
+    ];
     renderSetChallenges();
     const { published } = editForm.elements;
     const updateSaveLabel = () => {
@@ -457,14 +634,21 @@ function getFields() {
   if (section === 'events') {
     const challenges = data.has('customChallenges') ? readEventChallengeRows() : undefined;
     return { ...result, setId: data.get('setId'), ...readEventSchedule(),
-      published: data.has('published'), ...(challenges && { challenges }) };
+      published: data.has('published'), tabSwitchRule: data.has('tabSwitchRule'), ...(challenges && { challenges }) };
   }
   if (section === 'sets') {
     const published = data.has('published');
     if (published && !setChallenges.length && !state.catalog.sets.some(set => set.id === activeId && set.published)) {
       throw new Error('Add a challenge before publishing this set.');
     }
-    return { ...result, description: data.get('description'), published };
+    const sharedChallengeIds = setChallenges.filter(challenge => challenge.setId && challenge.setId !== result.id)
+      .map(challenge => challenge.id);
+    const codeforcesProblems = setChallenges.filter(challenge => challenge.codeforces)
+      .map(({ contestId, index }) => ({ contestId, index }));
+    return {
+      ...result, description: data.get('description'), published,
+      ...(sharedChallengeIds.length && { sharedChallengeIds }), ...(codeforcesProblems.length && { codeforcesProblems })
+    };
   }
   const existing = state.catalog.problems.find(problem => problem.id === activeId);
   return { ...readChallenge(editForm, { ...existing, id: result.id }), setId: data.get('setId') };
@@ -535,8 +719,12 @@ editForm.addEventListener('submit', async event => {
     saveEntry(catalog[section], item);
     let success = sectionNames[section] + ' saved.';
     if (section === 'sets') {
-      for (const challenge of setChallenges) saveEntry(catalog.problems, { ...challenge, setId: item.id });
+      for (const challenge of setChallenges) {
+        if (!challenge.codeforces && (!challenge.setId || challenge.setId === item.id)) saveEntry(catalog.problems, { ...challenge, setId: item.id });
+      }
       success = item.published ? 'Problem set published.' : 'Problem set saved as a draft.';
+    } else if (section === 'problems') {
+      removeSharedChallenge(catalog.sets.find(set => set.id === item.setId), item.id);
     }
     editForm.inert = true;
     await update(catalog, success, find('#save-item'), '#edit-error', editDialog);
@@ -558,7 +746,18 @@ find('#delete-form').addEventListener('submit', event => {
     return;
   }
   catalog[section] = catalog[section].filter(item => item.id !== deletingId);
-  if (section === 'sets') catalog.problems = catalog.problems.filter(item => item.setId !== deletingId);
+  if (section === 'sets') {
+    catalog.problems = catalog.problems.filter(problem => {
+      if (problem.setId !== deletingId) return true;
+      const destination = catalog.sets.find(set => set.sharedChallengeIds?.includes(problem.id));
+      if (!destination) return false;
+      problem.setId = destination.id;
+      removeSharedChallenge(destination, problem.id);
+      return true;
+    });
+  } else if (section === 'problems') {
+    for (const set of catalog.sets) removeSharedChallenge(set, deletingId);
+  }
   void update(catalog, sectionNames[section] + ' removed.', find('#delete-item'), '#delete-error', deleteDialog);
 });
 
@@ -588,6 +787,8 @@ document.addEventListener('click', event => {
     button.closest('.test-case').remove();
     updateTestButtons(group);
     group.querySelector('[data-add-test]').focus();
+  } else if (button.dataset.setChallengeMode) {
+    setChallengeMode(button.dataset.setChallengeMode);
   } else if (button.id === 'add-set-challenge' || button.dataset.editSetChallenge) {
     editSetChallenge(button.dataset.editSetChallenge);
   } else if (button.dataset.discardSetChallenge) {
@@ -607,7 +808,7 @@ document.addEventListener('click', event => {
     deletingId = button.dataset.delete;
     const { title } = state.catalog[section].find(item => item.id === deletingId);
     find('#delete-description').textContent = 'Remove “' + title + '”' +
-      (section === 'sets' ? ' and all of its challenges?' : ' from the arena?');
+      (section === 'sets' ? ' from the arena? Challenges exclusive to this set will be deleted.' : ' from the arena?');
     message('', '#delete-error');
     deleteDialog.showModal();
   }

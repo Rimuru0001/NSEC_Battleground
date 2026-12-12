@@ -9,7 +9,7 @@ const navigation = [
   ['arena', 'Arenas'],
   ['problems', 'Practice'],
   ['leaderboard', 'Leaderboard'],
-  ['divisions', 'Divisions'],
+  ['event-leaderboard', 'Event Rankings'],
   ['club', 'Club']
 ];
 

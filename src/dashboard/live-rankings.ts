@@ -5,6 +5,8 @@ export function liveRows(value: unknown): Rank[] | undefined {
   const valid = value.every((row): row is Rank => row && typeof row.name === 'string' && row.name.length <= 80
     && (row.key === undefined || typeof row.key === 'string') && typeof row.personal === 'boolean'
     && (row.displayName === undefined || (typeof row.displayName === 'string' && row.displayName.length <= 80))
+    && (row.stream === undefined || (typeof row.stream === 'string' && row.stream.length <= 80))
+    && (row.yearOfStudy == null || (Number.isSafeInteger(row.yearOfStudy) && row.yearOfStudy > 0))
     && (row.photo == null || (typeof row.photo === 'string' && row.photo.startsWith('/api/leaderboard/photo?')))
     && [row.score, row.solved, row.totalProblems].every(number => Number.isSafeInteger(number) && number >= 0));
   return valid ? value : undefined;

@@ -29,7 +29,7 @@ describe('Warpath', () => {
       getItem: (key: string) => data.get(key),
       setItem: (key: string, value: string) => { data.set(key, value); }
     });
-    service.recordPracticeAccepted({ problemId: 'sum', source: 'new', language: 'javascript' });
+    service.recordPracticeAccepted('sum', { acceptedAt: Date.now(), points: 100 });
     expect(service.getProgress(undefined).activeDays).toContain('2026-12-05');
   });
 });

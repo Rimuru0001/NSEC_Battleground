@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import type { Rank } from '../../src/dashboard/state';
 
-const event = { id: 'campus-open', title: 'Campus Open', startsAt: null, endsAt: null, durationMinutes: 45, problemCount: 1 };
+const event = { id: 'campus-open', title: 'Campus Open', startsAt: null, endsAt: null, durationMinutes: 45, problemCount: 1, tabSwitchRule: false };
 const problem = {
   id: 'sum', setId: 'intro', letter: 'A', title: 'Sum of numbers', tags: ['arrays'], difficulty: 'Easy', points: 100,
   description: 'Return the sum of two numbers.', signature: 'solve(a, b)', input: 'Two numbers', output: 'Their sum',
@@ -22,6 +22,7 @@ interface Attempt {
   tabSwitches: number;
   version: number;
   drafts: Record<string, string>;
+  draftVersions: Record<string, number>;
   submissions: Record<string, { source: string; language: string }>;
   accepted: Record<string, { source: string; language: string }>;
   problems: typeof problem[];
@@ -30,6 +31,7 @@ interface Attempt {
 
 async function arena(page: Page, standings: Rank[] = [rank, other]) {
   let attempt: Attempt | null = null;
+  let dropDrafts = false;
   const judged: string[] = [];
   await page.routeWebSocket('**/api/standings-live?*', socket => {
     socket.send(JSON.stringify({ eventId: event.id, rows: standings }));
@@ -41,7 +43,7 @@ async function arena(page: Page, standings: Rank[] = [rank, other]) {
     const serverTime = Date.now();
     if (path === '/api/catalog') return route.fulfill({ json: { sets: [], events: [event], problems: [problem], serverTime } });
     if (path === '/api/auth/session') return route.fulfill({ json: { user: { name: 'Test Student', role: 'student' } } });
-    if (path === '/api/runner') return route.fulfill({ json: { languages: [] } });
+    if (path === '/api/runner') return route.fulfill({ json: { languages: ['javascript'] } });
     if (path === '/api/leaderboard') {
       if (body) expect(body).not.toHaveProperty('accepted');
       return route.fulfill({ json: { standings } });
@@ -51,11 +53,15 @@ async function arena(page: Page, standings: Rank[] = [rank, other]) {
         attempt = {
           id: 'sample-attempt', contestId: event.id, event: { ...event, name: event.title }, startedAt: serverTime,
           finishedAt: null, endsAt: serverTime + 45 * 60_000, version: 1, problems: [problem],
-          drafts: {}, submissions: {}, accepted: {}, tabSwitches: 0
+          drafts: {}, draftVersions: {}, submissions: {}, accepted: {}, tabSwitches: 0
         };
       } else if (attempt && body) {
         const { action, draft } = body;
-        if (draft) attempt.drafts[draft.problemId] = draft.source;
+        if (action === 'draft' && dropDrafts) return route.abort();
+        if (draft) {
+          attempt.drafts[draft.problemId] = draft.source;
+          attempt.draftVersions[draft.problemId] = draft.editVersion;
+        }
         if (action === 'submit') attempt.submissions[draft.problemId] = { source: draft.source, language: draft.language };
         if (action === 'grade') {
           expect(body).not.toHaveProperty('source');
@@ -77,7 +83,7 @@ async function arena(page: Page, standings: Rank[] = [rank, other]) {
     }
     throw new Error('Unexpected API request: ' + path);
   });
-  return { lastAttempt: () => attempt, judged };
+  return { lastAttempt: () => attempt, judged, dropDrafts: (drop: boolean) => { dropDrafts = drop; } };
 }
 
 test('students can run JavaScript samples, submit a contest solution, and see their result', async ({ page }) => {
@@ -149,12 +155,13 @@ test('rank changes arrive over a WebSocket and update the Live Wire', async ({ p
     update([rank, other]);
   });
   await page.goto('/');
-  const first = page.locator('.season-rank').first();
+  const first = page.locator('.featured-standings .rank-list li').first();
   await expect(first).toContainText('Ada Example');
   update([{ ...other, score: 200, solved: 2 }, rank]);
   await expect(first).toContainText('Grace Hopper');
   await expect(first.locator('.rank-up')).toHaveAttribute('aria-label', 'Moved up 1');
   await expect(page.locator('#arena-wire')).toContainText('Grace Hopper leads with 200 pts');
+  await expect(page.locator('.season-rank').first()).toContainText('Ada Example');
 });
 
 test('leaderboard rows show the photo, name and smaller display name', async ({ page }) => {
@@ -241,10 +248,197 @@ test('rankings fall back to a read-only request when the WebSocket closes', asyn
   await arena(page);
   let reads = 0;
   page.on('request', request => {
-    if (new URL(request.url()).pathname === '/api/leaderboard' && request.method() === 'GET') reads++;
+    const url = new URL(request.url());
+    if (url.pathname === '/api/leaderboard' && url.searchParams.get('event') === event.id && request.method() === 'GET') reads++;
   });
   await page.routeWebSocket('**/api/standings-live?*', socket => socket.close());
   await page.goto('/');
-  await expect(page.locator('.season-rank').first()).toContainText('Ada Example');
-  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(page.locator('.featured-standings .rank-list li').first()).toContainText('Ada Example');
+  await expect.poll(() => reads, { timeout: 16_000 }).toBeGreaterThan(1);
+});
+
+test('an unsynced contest draft survives leaving and practice stays accessible while the timer runs', async ({ page }) => {
+  const { lastAttempt, dropDrafts } = await arena(page, []);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Join Battle', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Enter Campus Open' });
+  await expect(dialog).toContainText('Tab switches are allowed');
+  await dialog.getByRole('button', { name: 'Start Contest', exact: true }).click();
+  await expect(page).toHaveURL(/#contest-solve\/sum$/);
+  await expect(page.locator('#switch-usage')).toHaveCount(0);
+  const editor = page.frameLocator('iframe[title="Code editor"]').locator('.monaco-editor');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  dropDrafts(true);
+  const source = 'function solve(a, b) { return a + b; }';
+  await page.keyboard.insertText(source);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('nsec-contest:sample-attempt:draft:sum:javascript'))).toContain(source);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Practice' }).click();
+  await expect(page.getByRole('heading', { name: 'Problem Archive' })).toBeVisible();
+  await page.getByRole('link', { name: problem.title }).click();
+  await expect(page).toHaveURL(/#solve\/sum$/);
+  await expect(page.getByRole('button', { name: 'Finish Contest' })).toHaveCount(0);
+  expect(lastAttempt()?.drafts.sum).toBeUndefined();
+
+  dropDrafts(false);
+  await page.goto('/');
+  await page.locator('#header-entry').click();
+  await expect(editor.locator('.view-lines')).toContainText(/return\s+a\s+\+\s+b/);
+  await expect.poll(() => lastAttempt()?.drafts.sum).toBe(source);
+});
+
+test('practice and archived event rankings show their own scores and academic details', async ({ page }) => {
+  await arena(page, []);
+  const ended = { id: 'prior-cup', title: 'Prior Cup', startsAt: Date.now() - 7200_000, endsAt: Date.now() - 3600_000 };
+  await page.route('**/api/catalog', route => route.fulfill({ json: {
+    sets: [], events: [event], archivedEvents: [ended], problems: [problem], serverTime: Date.now()
+  } }));
+  await page.route('**/api/leaderboard*', route => {
+    const eventId = new URL(route.request().url()).searchParams.get('event');
+    const rows = eventId === ended.id ? [{ ...other, stream: 'ECE', yearOfStudy: 4 }]
+      : eventId ? [] : [{ ...rank, score: 500, stream: 'CSE', yearOfStudy: 2 }];
+    return route.fulfill({ json: { standings: rows } });
+  });
+  await page.goto('/#leaderboard');
+  const rows = page.locator('#leaderboard-rows');
+  await expect(rows.getByRole('row', { name: /Ada Example/ })).toContainText(/CSE\s*2\s*1\s*500/);
+  await page.getByRole('navigation', { name: 'Leaderboard type' }).getByRole('link', { name: 'Events' }).click();
+  await page.getByLabel('Contest', { exact: true }).selectOption({ label: 'Prior Cup (Ended)' });
+  await expect(rows.getByRole('row', { name: /Grace Hopper/ })).toContainText(/ECE\s*4\s*0 \/ 1\s*0/);
+  await expect(rows.getByText('Ada Example')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel('Contest', { exact: true })).toHaveValue(ended.id);
+});
+
+test('Codeforces opens its statement and samples in the arena, runs plain input and restores drafts', async ({ page }) => {
+  await arena(page, []);
+  const challenge = { contestId: 4, index: 'A', title: 'Watermelon', rating: 800, tags: ['math'] };
+  const source = 'console.log(require("node:fs").readFileSync(0, "utf8").trim());';
+  let statementRequests = 0;
+  await page.route('**/api/codeforces?**', route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('view') === 'search') {
+      const problems = query.has('q') ? [challenge] : [challenge, { ...challenge, contestId: 44, title: 'Watermelon Stand' }];
+      return route.fulfill({ json: { problems, total: problems.length, page: 1, limit: 30 } });
+    }
+    expect(query.get('contest')).toBe('4');
+    expect(query.get('index')).toBe('A');
+    if (++statementRequests === 1) return route.fulfill({ status: 503, json: { error: 'Try again.' } });
+    return route.fulfill({ json: { problem: {
+      ...challenge, description: 'Archived example statement containing $$$n^2$$$.', input: 'Read one integer.',
+      output: 'Print the integer.', note: 'Sample explanation. $$n^2$$', archiveSource: 'open-r1',
+      examples: [{ input: '8\n', output: '8' }, { input: '17\n', output: '17' }]
+    } } });
+  });
+  await page.route('**/api/runner', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { languages: ['javascript'] } });
+    expect(route.request().postDataJSON()).toEqual({ mode: 'stdin', source, language: 'javascript', stdin: '8\n' });
+    return route.fulfill({ json: { output: '8\n', truncated: false } });
+  });
+  await page.goto('/#problems');
+  await page.getByLabel('Problem set').selectOption({ label: 'Codeforces' });
+  await page.getByLabel('Search problems').fill('4/A Watermelon');
+  const link = page.getByRole('link', { name: challenge.title, exact: true });
+  await expect(link).toHaveAttribute('href', '#codeforces/4/A');
+  await expect(page.getByRole('link', { name: 'Watermelon Stand' })).toHaveCount(0);
+  await link.click();
+  await expect(page).toHaveURL(/#codeforces\/4\/A$/);
+  await expect(page.getByRole('heading', { name: challenge.title })).toBeVisible();
+  await page.getByRole('button', { name: 'Retry Statement' }).click();
+  await expect(page.locator('.problem-description')).toContainText('Archived example statement');
+  await expect(page.locator('.problem-description math')).toBeVisible();
+  await expect(page.locator('.codeforces-text math')).toHaveCount(2);
+  await expect(page.getByText('Read one integer.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Print the integer.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Codeforces statement/ })).toHaveAttribute('href', 'https://codeforces.com/problemset/problem/4/A');
+  const editor = page.frameLocator('iframe[title="Code editor"]').locator('.monaco-editor');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.insertText(source);
+  await expect(page.getByLabel('Input', { exact: true })).toHaveValue('8\n');
+  await expect(page.getByLabel('Expected output (optional)')).toHaveValue('8');
+  await page.getByRole('button', { name: 'Sample 2' }).click();
+  await expect(page.getByLabel('Input', { exact: true })).toHaveValue('17\n');
+  await page.getByRole('button', { name: 'Sample 1' }).click();
+  await page.getByRole('button', { name: 'Run test', exact: true }).click();
+  await expect(page.locator('#code-result')).toHaveText('Output matches');
+  await expect(page.locator('#custom-test-output')).toHaveText('8');
+  await page.getByLabel('Expected output (optional)').fill('9');
+  await expect(page.getByText('Code or test data has changed since this run.')).toBeVisible();
+  await page.getByRole('button', { name: 'Run test', exact: true }).click();
+  await expect(page.locator('#code-result')).toHaveText('Output differs');
+  await page.reload();
+  await expect(editor.locator('.view-lines')).toContainText('readFileSync');
+  await expect(page.getByLabel('Expected output (optional)')).toHaveValue('9');
+  await page.getByRole('link', { name: 'Codeforces problems' }).click();
+  await expect(page.getByLabel('Problem set')).toHaveValue('external:codeforces');
+  await expect(link).toBeVisible();
+});
+
+test('HackerRank and LeetCode links open separate practice workspaces with their own tests', async ({ page }) => {
+  await arena(page, []);
+  const submissions: Record<string, unknown>[] = [];
+  await page.route('**/api/runner', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { languages: ['javascript', 'python', 'cpp'] } });
+    const run = route.request().postDataJSON();
+    submissions.push(run);
+    return route.fulfill({ json: { output: run.mode === 'function' ? '[0,1]' : '6\n', truncated: false } });
+  });
+  await page.goto('/#problems');
+  const problemSet = page.getByLabel('Problem set');
+  const url = page.getByLabel('Public practice problem URL');
+  const open = page.getByRole('button', { name: 'Open Workspace' });
+  await problemSet.selectOption({ label: 'HackerRank' });
+  await url.fill('https://hackerrank.com.challenges.example/challenges/solve-me-first/problem');
+  await open.click();
+  await expect(page.getByRole('alert')).toContainText('Enter a public HackerRank');
+  await url.fill('https://www.hackerrank.com/challenges/solve-me-first/problem');
+  await open.click();
+  await expect(page).toHaveURL(/#hackerrank\/solve-me-first$/);
+  await expect(page.getByRole('link', { name: /HackerRank statement/ })).toHaveAttribute('href', 'https://www.hackerrank.com/challenges/solve-me-first/problem');
+  await page.getByLabel('Input', { exact: true }).fill('2\n4\n');
+  await page.getByLabel('Expected output (optional)').fill('6');
+  await page.getByRole('button', { name: 'Run test', exact: true }).click();
+  await expect(page.locator('#code-result')).toHaveText('Output matches');
+  expect(submissions[0]).toMatchObject({ mode: 'stdin', stdin: '2\n4\n' });
+  await page.getByRole('link', { name: 'HackerRank problems' }).click();
+  await expect(page.getByRole('link', { name: 'Solve Me First' })).toBeVisible();
+
+  await problemSet.selectOption({ label: 'LeetCode' });
+  await url.fill('https://leetcode.com/problems/two-sum/description/');
+  await open.click();
+  await expect(page).toHaveURL(/#leetcode\/two-sum$/);
+  await expect(page.getByRole('link', { name: /LeetCode statement/ })).toHaveAttribute('href', 'https://leetcode.com/problems/two-sum/');
+  await expect(page.getByLabel('Programming language').locator('option')).toHaveCount(2);
+  await page.getByLabel('Function or method name').fill('twoSum');
+  await page.getByLabel('Arguments (JSON array)').fill('[[2,7],9]');
+  await page.getByLabel('Expected result (optional JSON)').fill('[0, 1]');
+  await page.getByRole('button', { name: 'Run test', exact: true }).click();
+  await expect(page.locator('#code-result')).toHaveText('Output matches');
+  expect(submissions[1]).toMatchObject({ mode: 'function', method: 'twoSum', args: [[2, 7], 9] });
+  await page.reload();
+  await expect(page.getByLabel('Function or method name')).toHaveValue('twoSum');
+  await expect(page.getByLabel('Arguments (JSON array)')).toHaveValue('[[2,7],9]');
+});
+
+test('a Codeforces question in a published set opens in the arena and returns to the same set', async ({ page }) => {
+  await arena(page, []);
+  const linked = { contestId: 4, index: 'A', title: 'Watermelon', rating: 800, tags: ['math'] };
+  const set = { id: 'basics', title: 'Mixed Basics', published: true, practiceAvailable: true,
+    sharedChallengeIds: [problem.id], codeforcesProblems: [linked] };
+  await page.route('**/api/catalog', route =>
+    route.fulfill({ json: { events: [event], sets: [set], problems: [problem], serverTime: Date.now() } }));
+  await page.route('**/api/codeforces?contest=4&index=A', route => route.fulfill({ json: { problem: {
+    ...linked, description: 'Split a watermelon into even weights.', input: 'One integer.', output: 'YES or NO.',
+    examples: [{ input: '8', output: 'YES' }]
+  } } }));
+  await page.goto('/?practice=basics#problems');
+  const link = page.getByRole('link', { name: 'Watermelon' });
+  await expect(page.getByRole('link', { name: problem.title })).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(/practice=basics#codeforces\/4\/A$/);
+  await expect(page.getByText('Split a watermelon into even weights.')).toBeVisible();
+  await page.getByRole('link', { name: 'Codeforces problems' }).click();
+  await expect(page.getByLabel('Problem set')).toHaveValue('basics');
+  await expect(link).toBeVisible();
 });

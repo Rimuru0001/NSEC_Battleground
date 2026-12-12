@@ -15,7 +15,7 @@ const destinations = [
   { id: 'arena', label: 'Go to Arenas', icon: 'grid' },
   { id: 'problems', label: 'Open Practice Grounds', icon: 'code' },
   { id: 'leaderboard', label: 'View Leaderboard', icon: 'trophy' },
-  { id: 'divisions', label: 'View Divisions', icon: 'layers' },
+  { id: 'event-leaderboard', label: 'View Event Rankings', icon: 'flag' },
   { id: 'club', label: 'View Club information', icon: 'flag' }
 ];
 

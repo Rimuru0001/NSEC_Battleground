@@ -416,6 +416,10 @@ td.points { color: var(--muted); font: 550 .85rem/1.4 var(--mono); }
 #standings-picker-field { display: grid; gap: 4px; min-width: 0; max-width: min(100%, 320px); }
 #standings-picker-field label { color: var(--muted); font-size: .82rem; font-weight: 650; }
 #standings-picker { min-height: 40px; }
+.standings-nav { display: flex; gap: 8px; margin-bottom: 16px; }
+.standings-nav [aria-current="page"] { color: var(--accent); border-color: var(--accent); }
+#leaderboard-view th:not(:nth-child(2)), #leaderboard-view td:not(:nth-child(2)) { white-space: nowrap; }
+
 .leaderboard-table td, .leaderboard-table th { padding: 13px 18px; }
 .leaderboard-table td:last-child, #leaderboard-view td:first-child { font-family: var(--mono); }
 .leaderboard-table tr:last-child td { border-bottom: 0; }
@@ -520,6 +524,24 @@ td.points { color: var(--muted); font: 550 .85rem/1.4 var(--mono); }
 #code-result[data-verdict="fail"] { color: var(--red); }
 #code-result[data-verdict="running"], .result-stale { color: var(--amber); }
 .output-body { padding: 12px 16px 16px; }
+.linked-practice { padding: 16px; }
+.linked-practice h3, .linked-practice h4 { margin: 0 0 8px; }
+.linked-practice label { display: block; margin-bottom: 5px; color: var(--muted); font-size: .85rem; }
+.linked-practice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.linked-practice-actions input { flex: 1 1 240px; min-width: 0; }
+#linked-practice-error { color: var(--red); }
+#linked-practice-recent { margin-top: 16px; }
+#linked-practice-recent ul { margin: 0; padding-inline-start: 18px; }
+.codeforces-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.statement-limits { color: var(--muted); font-size: .82rem; margin-block: 0 12px; }
+.stdin-test { display: grid; gap: 12px; }
+.stdin-test label { display: grid; gap: 6px; color: var(--muted); font-size: .85rem; }
+.stdin-test :is(textarea, input, select), .linked-practice-actions input {
+  width: 100%; min-width: 0; resize: vertical; padding: 8px 10px;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  font: .85rem/1.5 var(--mono);
+}
+
 .result-stale { margin-bottom: 10px; font-size: .78rem; }
 .sample-bar { display: flex; align-items: start; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
 .sample-picker { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -614,7 +636,7 @@ dialog p + p { margin-top: 9px; }
 .dashboard-sidebar { gap: 20px; }
 .battle-card, .dashboard-card, .finals-card { border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
 .battle-card { display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr); min-height: 260px; overflow: hidden; }
-#featured-battle, #divisions, #club, #arena { scroll-margin-top: 92px; }
+#featured-battle, #club, #arena { scroll-margin-top: 92px; }
 .battle-main { display: flex; flex-direction: column; align-items: start; padding: clamp(18px, 2vw, 28px); }
 .battle-labels, .battle-actions, .battle-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .outline-label, .kicker, .upcoming-tag {
@@ -648,22 +670,17 @@ dialog p + p { margin-top: 9px; }
 .battle-actions { gap: 12px; margin-top: auto; padding-top: 18px; }
 .battle-actions:not(:has(> :not([hidden]))) { display: none; }
 .battle-actions .button { min-height: 41px; padding-inline: 18px; }
-.division-panel { display: flex; flex-direction: column; padding: clamp(15px, 1.7vw, 24px); background: var(--surface-raised); }
-.division-panel h3 { color: var(--muted); font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; }
-.division-panel ul { display: grid; gap: 9px; margin: 15px 0; padding: 0; list-style: none; }
-.division-panel li { display: flex; align-items: center; gap: 8px; font-size: .92rem; }
-.division-panel li span { display: grid; flex: none; width: 24px; height: 24px; place-items: center; border: 1px solid var(--border-strong); border-radius: 4px; font-size: .76rem; font-weight: 750; }
-.division-panel li:first-child span { border-color: transparent; background: var(--action); color: var(--action-text); }
-.division-panel li:nth-child(2) span { border-color: transparent; background: #ffaf24; color: #1c1100; }
-.division-note { display: flex; align-items: center; gap: 9px; margin-top: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
-.division-note svg, .dashboard-heading h2 svg, .standings-empty svg { color: var(--accent); }
-.division-note p { color: var(--muted); font-size: .82rem; }
+.dashboard-heading h2 svg { color: var(--accent); }
 .dashboard-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dashboard-heading h2 { display: flex; align-items: center; gap: 8px; font: 700 1.13rem/1.2 var(--display); letter-spacing: -.025em; }
 .dashboard-link { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: transparent; color: var(--dim); text-align: left; }
 .dashboard-link:hover:enabled, a.dashboard-link:hover { color: var(--text); }
 .accent-link { color: var(--accent); }
 .dashboard-link svg { width: .95rem; height: .95rem; }
+.featured-standings { padding: clamp(15px, 1.7vw, 24px); background: var(--surface-raised); }
+.featured-standings h3 { color: var(--dim); font-size: .82rem; }
+.featured-standings .rank-list { padding: 0; }
+.featured-standings .standings-link { margin-inline: 0; }
 .upcoming-battles { display: grid; gap: 12px; margin-top: 14px; }
 .upcoming-battle { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 15px 19px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .upcoming-tag { border: 0; background: var(--accent-surface); color: var(--accent); font-weight: 750; }
@@ -709,7 +726,6 @@ dialog p + p { margin-top: 9px; }
 .practice-rows .difficulty { padding: 2px 7px; border: 1px solid currentColor; border-radius: 4px; background: transparent; font-size: .7rem; text-transform: uppercase; }
 .dashboard-sidebar > section { padding: 19px 20px; }
 .season-standings .outline-label { border-color: var(--border); }
-.season-standings-event { margin: 4px 0 10px; color: var(--dim); font-size: .76rem; overflow-wrap: anywhere; }
 .season-ranks { display: grid; gap: 3px; }
 .season-ranks + .season-personal[hidden] + .button { margin-top: 10px; }
 .season-rank { display: grid; grid-template-columns: 23px 33px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 55px; padding: 8px 9px; border: 1px solid transparent; border-radius: 12px; }
@@ -780,7 +796,6 @@ dialog p + p { margin-top: 9px; }
   .shell { width: calc(100% - 44px); }
   .arena-grid { grid-template-columns: minmax(0, 1fr) 240px; gap: 16px; }
   .battle-card { grid-template-columns: minmax(0, 1fr); }
-  .division-panel ul { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 820px) {
   .arena-intro { grid-template-columns: minmax(0, 1fr); }
@@ -794,7 +809,6 @@ dialog p + p { margin-top: 9px; }
   .dashboard { grid-template-columns: minmax(0, 1fr); }
   .dashboard-sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .battle-card { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-  .division-panel ul { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   .shell { width: calc(100% - 28px); }
@@ -818,12 +832,10 @@ dialog p + p { margin-top: 9px; }
   .dashboard { margin-top: var(--card-gap-small); }
   .battle-card, .dashboard-sidebar { grid-template-columns: minmax(0, 1fr); }
   .battle-main h2 { margin-top: 12px; }
-  .division-panel ul { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .division-panel li { flex-wrap: wrap; font-size: .74rem; }
   .upcoming-battle { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 12px; }
   .upcoming-size { display: none; }
   .upcoming-battle .button { font-size: .73rem; }
-  #featured-battle, #divisions, #club, #arena { scroll-margin-top: 12px; }
+  #featured-battle, #club, #arena { scroll-margin-top: 12px; }
   .arena-grid { margin-top: 24px; }
   .leaderboard-table td, .leaderboard-table th { padding-inline: 10px; }
 }

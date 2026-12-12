@@ -26,10 +26,18 @@ export interface Rank {
   name: string;
   displayName?: string;
   photo?: string | null;
+  stream?: string;
+  yearOfStudy?: number | null;
   score: number;
   solved: number;
-  totalProblems: number;
+  totalProblems?: number;
   personal: boolean;
+}
+
+export interface Rankings {
+  status: Status;
+  rows: Rank[];
+  eventId?: string;
 }
 
 export interface DashboardState {
@@ -49,7 +57,10 @@ export interface DashboardState {
   remaining?: number;
   now: number;
   view: string;
-  ranks: { status: Status; rows: Rank[]; eventId?: string };
+  ranks: Rankings;
+  featuredRanks: Rankings;
+  tableRanks: Rankings;
+  contestProblems: boolean;
   wireUpdate?: string;
   toast?: { id: number; message: string };
 }
@@ -69,7 +80,10 @@ let state: DashboardState = {
   hasResult: false,
   now: Date.now(),
   view: 'arena',
-  ranks: { status: 'loading', rows: [] }
+  ranks: { status: 'loading', rows: [] },
+  featuredRanks: { status: 'loading', rows: [] },
+  tableRanks: { status: 'loading', rows: [] },
+  contestProblems: false
 };
 
 const listeners = new Set<() => void>();
@@ -80,6 +94,8 @@ function subscribe(listener: () => void) {
 }
 
 export function updateDashboard(patch: Partial<DashboardState>) {
+  const keys = Object.keys(patch) as (keyof DashboardState)[];
+  if (keys.every(key => Object.is(state[key], patch[key]))) return;
   state = { ...state, ...patch };
   for (const listener of listeners) listener();
 }

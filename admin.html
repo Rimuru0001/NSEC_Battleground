@@ -107,7 +107,12 @@
   <dialog id="set-challenge-dialog" class="admin-editor" aria-labelledby="set-challenge-heading">
     <h2 id="set-challenge-heading"></h2>
     <form id="set-challenge-form" class="admin-form">
-      <div class="admin-fields" id="set-challenge-fields"></div>
+      <div class="admin-tabs" id="set-challenge-modes" role="group" aria-label="Challenge type" hidden>
+        <button type="button" class="button subtle" data-set-challenge-mode="existing">Existing Challenge</button>
+        <button type="button" class="button subtle" data-set-challenge-mode="codeforces">Codeforces</button>
+        <button type="button" class="button subtle" data-set-challenge-mode="custom">Custom Challenge</button>
+      </div>
+      <div id="set-challenge-fields"></div>
       <p id="set-challenge-error" class="admin-message" role="alert" hidden></p>
       <div class="dialog-actions">
         <button type="button" class="button secondary" data-close="set-challenge-dialog">Cancel</button>

@@ -1,5 +1,5 @@
-import { defaultLanguage, draftLanguage, draftSource, languageChoices, updateDraft } from './languages.js';
 import { localDay } from './practice-days.js';
+import { defaultLanguage, draftLanguage, draftSource, languageChoices, updateDraft } from './languages.js';
 
 export const storageKey = 'nsec-battleground-v1';
 
@@ -34,7 +34,63 @@ export function createArenaService(browserStorage) {
   let attempt;
   let serverDifference = 0;
   let lastEdit = 0;
+  let practiceAccepted = {};
+  const practiceTests = new Map();
   const pending = new Map();
+  const draftWrites = new Map();
+  const attemptStoragePrefix = id => 'nsec-contest:' + id + ':';
+  const draftKey = (id, problemId, language) => attemptStoragePrefix(id) + 'draft:' + problemId + ':' + language;
+  const switchPrefix = id => attemptStoragePrefix(id) + 'switch:';
+
+  function localGet(key) {
+    try { return browserStorage?.getItem(key); } catch { return null; }
+  }
+
+  function localSet(key, value) {
+    try {
+      if (!browserStorage) return false;
+      browserStorage.setItem(key, value);
+      return true;
+    } catch { return false; }
+  }
+
+  function localRemove(key) {
+    try { browserStorage?.removeItem(key); } catch { /* A later sync can clear the backup. */ }
+  }
+
+  function localKeys() {
+    try { return Array.from({ length: browserStorage?.length ?? 0 }, (_, i) => browserStorage.key(i)); }
+    catch { return []; }
+  }
+
+  function removeDraft(key, draft) {
+    if (pending.get(key)?.editVersion === draft.editVersion) pending.delete(key);
+    if (localGet(key) === JSON.stringify(draft)) localRemove(key);
+  }
+
+  function draftVersion(current, draft) {
+    const versions = current.draftVersions ?? {};
+    return versions[draft.problemId + ':' + draft.language] ??
+      (draftLanguage(current, draft.problemId) === draft.language ? versions[draft.problemId] : 0) ?? 0;
+  }
+
+  function restoreDrafts(current) {
+    const prefix = attemptStoragePrefix(current.id) + 'draft:';
+    const problemIds = new Set((current.problems ?? []).map(problem => problem.id));
+    try {
+      for (const key of localKeys()) {
+        if (!key?.startsWith(prefix)) continue;
+        let draft;
+        try { draft = JSON.parse(localGet(key)); } catch { continue; }
+        if (draft?.attemptId !== current.id || !problemIds.has(draft.problemId) ||
+            !Object.hasOwn(languageChoices, draft.language) || typeof draft.source !== 'string' ||
+            !Number.isSafeInteger(draft.editVersion) || key !== draftKey(current.id, draft.problemId, draft.language)) continue;
+        if (current.finishedAt !== null || draftVersion(current, draft) >= draft.editVersion) removeDraft(key, draft);
+        else if ((pending.get(key)?.editVersion ?? 0) < draft.editVersion) pending.set(key, draft);
+        lastEdit = Math.max(lastEdit, draft.editVersion);
+      }
+    } catch { /* Account autosave remains available. */ }
+  }
 
   function read() {
     if (persistent) {
@@ -66,7 +122,8 @@ export function createArenaService(browserStorage) {
       alternateDrafts: Object.fromEntries(Object.entries(current.alternateDrafts ?? {}).map(([id, drafts]) => [id, { ...drafts }]))
     };
     for (const draft of [...pending.values()].sort((a, b) => a.editVersion - b.editVersion)) {
-      if (draft.attemptId === current.id) updateDraft(progress, draft);
+      if (current.finishedAt !== null || draft.attemptId !== current.id || draftVersion(current, draft) >= draft.editVersion) continue;
+      updateDraft(progress, draft, draft.editVersion >= (current.draftVersions?.[draft.problemId] ?? 0));
     }
     return progress;
   }
@@ -74,7 +131,12 @@ export function createArenaService(browserStorage) {
   function takeResponse(data, eventId) {
     if (selected !== eventId) return;
     adjustClock(data.serverTime);
-    if (data.attempt && (!attempt || attempt.id !== data.attempt.id || attempt.version <= data.attempt.version)) attempt = data.attempt;
+    if (data.attempt && (!attempt || attempt.id !== data.attempt.id || attempt.version <= data.attempt.version)) {
+      attempt = data.attempt;
+      for (const [key, draft] of pending) {
+        if (draft.attemptId === attempt.id && (attempt.finishedAt !== null || draftVersion(attempt, draft) >= draft.editVersion)) removeDraft(key, draft);
+      }
+    }
   }
 
   function adjustClock(time) {
@@ -83,13 +145,14 @@ export function createArenaService(browserStorage) {
 
   function stageDraft(attemptId, problemId, source, language = defaultLanguage, force = false) {
     if (!attemptId || attempt?.id !== attemptId || attempt.finishedAt !== null) return null;
-    const key = problemId + ':' + language;
+    const key = draftKey(attemptId, problemId, language);
     const existing = pending.get(key);
     if (!force && existing?.attemptId === attemptId && existing.source === source) return existing;
     if (!force && !existing && draftSource(attempt, problemId, language) === source) return null;
-    lastEdit = Math.max(lastEdit + 1, Date.now() * 1000);
+    lastEdit = Math.max(lastEdit + 1, draftVersion(attempt, { problemId, language }) + 1, Date.now() * 1000);
     const draft = { attemptId, problemId, language, source, editVersion: lastEdit };
     pending.set(key, draft);
+    localSet(key, JSON.stringify(draft));
     return draft;
   }
 
@@ -105,14 +168,25 @@ export function createArenaService(browserStorage) {
       keepalive: action === 'switch' || action === 'finish' || action === 'draft'
     });
     takeResponse(data, eventId);
-    if (draft) {
-      const key = draft.problemId + ':' + draft.language;
-      if (pending.get(key) === draft &&
-          (draftSource(data.attempt, draft.problemId, draft.language) === draft.source || data.attempt?.finishedAt !== null)) {
-        pending.delete(key);
-      }
+    if (draft && data.attempt?.id === draft.attemptId &&
+        (data.attempt.finishedAt !== null || draftVersion(data.attempt, draft) >= draft.editVersion)) {
+      removeDraft(draftKey(draft.attemptId, draft.problemId, draft.language), draft);
     }
     return data.attempt ? progressFor(data.attempt) : null;
+  }
+
+  function writeDraft(draft) {
+    if (!draftWrites.has(draft)) draftWrites.set(draft, commit('draft', {}, draft).finally(() => draftWrites.delete(draft)));
+    return draftWrites.get(draft);
+  }
+
+  async function syncDrafts(current, skip) {
+    const drafts = [...pending.values()].filter(draft => draft.attemptId === current.id && draft !== skip)
+      .sort((first, second) => first.editVersion - second.editVersion);
+    for (const draft of drafts) {
+      if (attempt?.id !== current.id || attempt.finishedAt !== null) break;
+      if (draftVersion(attempt, draft) < draft.editVersion) await writeDraft(draft);
+    }
   }
 
   return {
@@ -121,23 +195,60 @@ export function createArenaService(browserStorage) {
     isPersistent: () => persistent,
     getAttempt: () => attempt ? progressFor(attempt) : null,
 
-    async selectContest(eventId, signedIn) {
+    async selectContest(eventId, signedIn, { knownVersion } = {}) {
       if (selected !== eventId) attempt = null;
       selected = eventId;
-      if (!eventId || !signedIn) return null;
-      const data = await requestJson('/api/student/attempt?event=' + encodeURIComponent(eventId));
-      takeResponse(data, eventId);
+      if (!signedIn) return null;
+      const params = new URLSearchParams();
+      if (eventId) params.set('event', eventId);
+      if (eventId && Number.isSafeInteger(knownVersion)) params.set('knownVersion', knownVersion);
+      const data = await requestJson('/api/student/attempt' + (params.size ? '?' + params : ''));
+      if (selected !== eventId) return null;
+      if (data.attempt && !eventId) selected = eventId = data.attempt.contestId;
+      if (data.unchanged) adjustClock(data.serverTime);
+      else takeResponse(data, eventId);
+      if (attempt) {
+        restoreDrafts(attempt);
+        if (attempt.finishedAt === null) void syncDrafts(attempt).catch(() => {});
+      }
+      if (data.unchanged) return undefined;
       return selected === eventId && attempt ? progressFor(attempt) : null;
     },
 
     async startContest(eventId) {
       if (selected !== eventId) attempt = null;
       selected = eventId;
-      return commit('start');
+      const current = await commit('start');
+      if (!current) return null;
+      restoreDrafts(current);
+      if (current.finishedAt === null) void syncDrafts(current).catch(() => {});
+      return progressFor(attempt);
     },
 
     getProgress(attemptId) {
-      return attemptId && attempt?.id === attemptId ? progressFor(attempt) : read().practice;
+      return attemptId && attempt?.id === attemptId ? progressFor(attempt) : { ...read().practice, accepted: practiceAccepted };
+    },
+
+    getPracticeTest(problemId) {
+      if (practiceTests.has(problemId)) return practiceTests.get(problemId);
+      try { return JSON.parse(localGet('nsec-practice-test:' + problemId) ?? 'null'); }
+      catch { return null; }
+    },
+
+    savePracticeTest(problemId, test) {
+      if (localSet('nsec-practice-test:' + problemId, JSON.stringify(test))) practiceTests.delete(problemId);
+      else practiceTests.set(problemId, test);
+    },
+
+    recentPracticeLinks(provider) {
+      return (read().practice.recentLinks ?? []).filter(link => link.provider === provider);
+    },
+
+    rememberPracticeLink({ provider, slug }) {
+      const state = read();
+      const links = state.practice.recentLinks ?? [];
+      state.practice.recentLinks = [{ provider, slug }, ...links.filter(link => link.provider !== provider || link.slug !== slug)].slice(0, 16);
+      write(state);
     },
 
     getLanguagePreference() {
@@ -152,6 +263,9 @@ export function createArenaService(browserStorage) {
     },
 
     stageDraft,
+    hasPendingDraft: (attemptId, problemId, language) => pending.has(draftKey(attemptId, problemId, language)),
+    rememberProblem: (attemptId, problemId) => localSet(attemptStoragePrefix(attemptId) + 'problem', problemId),
+    lastProblem: attemptId => localGet(attemptStoragePrefix(attemptId) + 'problem'),
     async saveDraft({ attemptId, problemId, source, language = defaultLanguage }) {
       if (!attemptId) {
         const state = read();
@@ -161,7 +275,7 @@ export function createArenaService(browserStorage) {
       }
       const draft = stageDraft(attemptId, problemId, source, language);
       if (!draft) return attempt?.id === attemptId && attempt.finishedAt === null;
-      const saved = await commit('draft', {}, draft);
+      const saved = await writeDraft(draft);
       return draftSource(saved, problemId, language) === source;
     },
 
@@ -185,32 +299,50 @@ export function createArenaService(browserStorage) {
       return { attempt: attempt?.id === attemptId ? progressFor(attempt) : null, judgment: result.judgment };
     },
 
-    recordPracticeAccepted({ problemId, source, language = defaultLanguage }) {
+    setPracticeAccepted: accepted => { practiceAccepted = accepted ?? {}; },
+    recordPracticeAccepted(problemId, acceptance) {
+      practiceAccepted[problemId] = acceptance;
       const state = read();
-      const now = Date.now();
       const days = new Set(Array.isArray(state.practice.activeDays) ? state.practice.activeDays : []);
-      // Preserve dates from older drafts before a new acceptance replaces the solution.
-      const previous = state.practice.accepted[problemId]?.acceptedAt;
-      if (Number.isFinite(previous)) days.add(localDay(new Date(previous)));
-      days.add(localDay(new Date(now)));
+      for (const entry of Object.values(state.practice.accepted ?? {})) {
+        if (Number.isFinite(entry.acceptedAt)) days.add(localDay(new Date(entry.acceptedAt)));
+      }
+      days.add(localDay(new Date()));
       state.practice.activeDays = [...days];
-      state.practice.accepted[problemId] = { source, language, acceptedAt: now };
       write(state);
     },
 
-    recordTabSwitch: operationId => commit('switch', { operationId }, latestDraft()),
-    acknowledgeWarning: warning => commit('ack', { warning }),
-    finishContest: reason => commit('finish', { reason }, latestDraft()),
-
-    async loadStandings(eventId, { publish = true } = {}) {
-      const path = '/api/leaderboard?event=' + encodeURIComponent(eventId);
-      if (publish && attempt?.contestId === eventId) {
-        const { standings } = await requestJson(path, {
-          method: 'POST', body: { attemptId: attempt.id }
-        });
-        return standings;
+    queueTabSwitch() {
+      const operationId = crypto.randomUUID();
+      localSet(switchPrefix(attempt.id) + operationId, String(Date.now()));
+      return operationId;
+    },
+    pendingTabSwitches(attemptId) {
+      const prefix = switchPrefix(attemptId);
+      const keys = localKeys().filter(key => key?.startsWith(prefix));
+      if (attempt?.finishedAt !== null) {
+        keys.forEach(localRemove);
+        return [];
       }
-      const { standings } = await requestJson(path);
+      return keys.sort((left, right) => Number(localGet(left)) - Number(localGet(right)))
+        .map(key => key.slice(prefix.length));
+    },
+    async recordTabSwitch(operationId) {
+      const key = switchPrefix(attempt.id) + operationId;
+      const updated = await commit('switch', { operationId }, latestDraft());
+      localRemove(key);
+      return updated;
+    },
+    acknowledgeWarning: warning => commit('ack', { warning }),
+    async finishContest(reason) {
+      if (reason === 'manual' && attempt?.finishedAt === null) await syncDrafts(attempt, latestDraft());
+      return commit('finish', { reason }, latestDraft());
+    },
+
+    async loadStandings(eventId, { publish = false } = {}) {
+      const path = '/api/leaderboard' + (eventId ? '?event=' + encodeURIComponent(eventId) : '');
+      const { standings } = await requestJson(path, publish && eventId && attempt?.contestId === eventId
+        ? { method: 'POST', body: { attemptId: attempt.id } } : {});
       return standings;
     }
   };

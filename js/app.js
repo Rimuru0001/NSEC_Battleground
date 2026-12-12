@@ -1,6 +1,8 @@
+import { codeforcesPractice, searchCodeforces } from './codeforces-search.js';
 import { contest as demoContest, starter } from './catalog.js';
-import { eventProblems } from './event-problems.js';
+import { eventProblems, setProblems } from './event-problems.js';
 import { defaultLanguage, draftLanguage } from './languages.js';
+import { linkedPractice, linkedPracticeProblem, linkedProvider, problemFromPracticeLink } from './external-practice.js';
 import { bindProfile, renderAvatar } from './profile.js';
 import { createArenaService, requestJson, storageKey } from './service.js';
 import { difficulty, escapeHtml as html, icon } from './ui.js';
@@ -41,14 +43,20 @@ let search = '';
 let wasHidden = document.hidden;
 let pendingFinishNotice = false;
 let judgingFinalDrafts = false;
-let catalog = { events: [], sets: [], problems: [] };
+let catalog = { events: [], archivedEvents: [], sets: [], problems: [] };
 let contest;
 let problems = [];
 let eventId = new URL(window.location.href).searchParams.get('event');
-let archiveSet;
+let previousPracticeOptions;
+let archiveSet = new URLSearchParams(window.location.search).get('practice') ?? '';
 let catalogStatus = 'loading';
-let standings = { rows: [] };
-let standingsSequence = 0;
+const standings = new Map();
+const standingsViews = new Map();
+const noStandingsRows = [];
+const standingsRequests = new Set();
+const standingsReadAt = new Map();
+const standingsFreshFor = 10_000;
+let standingsEventId = new URL(window.location.href).searchParams.get('standings');
 let nextBattleStart = Infinity;
 let previousPhase = '';
 let toastId = 0;
@@ -57,6 +65,9 @@ const codeforcesOption = 'external:codeforces';
 const problemsPerPage = 30;
 let problemPage = 0;
 let codeforces = { problems: [], status: 'idle' };
+let codeforcesRequest;
+let codeforcesSearchTimer;
+let statementRequest;
 const battleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const standingsPicker = find('#standings-picker');
@@ -79,22 +90,25 @@ function attemptEvent(entry) {
 
 function syncSelection() {
   const published = catalog.events.find(event => event.id === (eventId ?? attempt?.contestId))
-    ?? catalog.events.find(event => eventPhase(event) === 'Live') ?? catalog.events[0];
+    ?? catalog.events.find(event => eventPhase(event) === 'Live')
+    ?? catalog.events.find(event => eventPhase(event) === 'Open') ?? catalog.events[0];
   contest = isActive() ? attemptEvent(attempt) : published && { ...published, name: published.title };
   eventId = contest?.id;
   problems = isActive() ? numberChallenges(attempt.problems ?? [], false)
-    : contest ? numberChallenges(eventProblems(contest, catalog.problems), false) : [];
-
-  const canPickEvent = !isActive() && catalog.events.length > 1;
-  standingsPickerField.hidden = !canPickEvent;
-  standingsPicker.innerHTML = catalog.events.map(event =>
-    '<option value="' + html(event.id) + '">' + html(event.title) + '</option>').join('');
-  if (eventId) standingsPicker.value = eventId;
+    : contest ? numberChallenges(eventProblems(contest, catalog.problems, catalog.sets), false) : [];
 
   find('[data-action="rules"]').disabled = !contest;
-  setPicker.innerHTML = '<option value="">All problem sets</option>' + catalog.sets.filter(set => set.practiceAvailable !== false).map(set =>
+  find('#contest-switch-rules').textContent = contest?.tabSwitchRule === false
+    ? 'Tab switches are allowed during this event.'
+    : 'The first two tab switches trigger warnings. The third switch submits your contest.';
+  const practiceOptions = '<option value="">All problem sets</option>' + catalog.sets.filter(set => set.practiceAvailable !== false).map(set =>
     '<option value="' + html(set.id) + '">' + html(set.title) + '</option>').join('') +
-    `<option value="${codeforcesOption}">Codeforces</option>`;
+    `<option value="${codeforcesOption}">Codeforces</option>` +
+    Object.entries(linkedPractice).map(([provider, platform]) => `<option value="external:${provider}">${platform.name}</option>`).join('');
+  if (practiceOptions !== previousPracticeOptions) {
+    setPicker.innerHTML = practiceOptions;
+    previousPracticeOptions = practiceOptions;
+  }
   setPicker.value = archiveSet ?? '';
   renderBattleSchedule();
 }
@@ -133,7 +147,7 @@ function renderBattleSchedule() {
     phase: eventPhase(contest),
     upcoming,
     problems: catalog.problems,
-    searchProblems: isActive() ? problems : catalog.problems
+    searchProblems: catalog.problems
   });
 }
 
@@ -143,11 +157,17 @@ function renderPracticeProgress() {
 }
 
 function browsableProblems() {
-  if (isActive()) return problems;
-  if (route()[0] === 'arena' && contest) return problems;
-  const items = route()[0] === 'problems' && archiveSet
-    ? catalog.problems.filter(problem => problem.setId === archiveSet) : catalog.problems;
-  return numberChallenges(items);
+  if (route()[0] === 'contest') return isActive() ? problems : [];
+  const set = catalog.sets.find(set => set.id === archiveSet);
+  const items = set ? setProblems(set, catalog.problems) : catalog.problems;
+  const linked = new Map();
+  for (const entry of set ? [set] : catalog.sets) {
+    for (const problem of entry.codeforcesProblems ?? []) {
+      const challenge = codeforcesPractice(problem);
+      linked.set(challenge.id, challenge);
+    }
+  }
+  return [...numberChallenges(items, !set), ...linked.values()];
 }
 
 function selectedAttempt() {
@@ -159,8 +179,13 @@ const isActive = () => attempt && attempt.finishedAt === null;
 
 function route() {
   const hash = window.location.hash.slice(1);
+  if (hash.startsWith('contest-solve/')) return ['contest-solve', hash.slice(14)];
   if (hash.startsWith('solve/')) return ['solve', hash.slice(6)];
-  if (['problems', 'leaderboard', 'results'].includes(hash)) return [hash];
+  const codeforcesProblem = /^codeforces\/([1-9]\d{0,14})\/([A-Z0-9]{1,12})$/.exec(hash);
+  if (codeforcesProblem) return ['codeforces-solve', Number(codeforcesProblem[1]), codeforcesProblem[2]];
+  const linked = /^(hackerrank|leetcode)\/([a-z0-9-]{1,100})$/.exec(hash);
+  if (linked) return ['linked-solve', linked[2], linked[1]];
+  if (['problems', 'contest', 'leaderboard', 'event-leaderboard', 'results'].includes(hash)) return [hash];
   return ['arena'];
 }
 
@@ -174,140 +199,274 @@ function announce(text) {
 }
 
 function inCodeforcesArchive() {
-  return !isActive() && route()[0] === 'problems' && archiveSet === codeforcesOption;
+  return route()[0] === 'problems' && archiveSet === codeforcesOption;
 }
 
-async function loadCodeforces() {
-  codeforces.status = 'loading';
+function loadCodeforces() {
+  const key = JSON.stringify([search, filter, problemPage]);
+  const query = search;
+  const difficulty = filter;
+  const requestedPage = problemPage + 1;
+  if (codeforces.key === key) return;
+  clearTimeout(codeforcesSearchTimer);
+  codeforcesRequest?.abort();
+  const controller = codeforcesRequest = new AbortController();
+  codeforces = { key, status: 'loading', problems: [], total: 0 };
+  codeforcesSearchTimer = setTimeout(async () => {
+    try {
+      const results = await searchCodeforces(query, requestedPage, { difficulty, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (inCodeforcesArchive()) problemPage = results.page - 1;
+      codeforces = {
+        key, status: 'ready', problems: results.problems.map(codeforcesPractice),
+        total: results.total
+      };
+      if (inCodeforcesArchive()) codeforces.key = JSON.stringify([search, filter, problemPage]);
+    } catch {
+      if (controller.signal.aborted) return;
+      codeforces.status = 'error';
+    } finally {
+      if (!controller.signal.aborted && inCodeforcesArchive()) renderProblems();
+    }
+  }, search ? 160 : 0);
+}
+
+function cancelCodeforcesSearch() {
+  if (codeforces.status !== 'loading') return;
+  clearTimeout(codeforcesSearchTimer);
+  codeforcesRequest?.abort();
+  codeforces = { problems: [], status: 'idle' };
+}
+
+function matchesCodeforces(problem, contestId, index) {
+  return problem.contestId === contestId && problem.index === index;
+}
+
+async function codeforcesChallenge(contestId, index, signal) {
+  const match = problem => matchesCodeforces(problem, contestId, index);
+  let entry = codeforces.problems.find(match) ?? catalog.sets.flatMap(set => set.codeforcesProblems ?? []).find(match);
+  let statementError;
   try {
-    const { problems } = await requestJson('/api/codeforces');
-    codeforces = { status: 'ready', problems: problems.filter(problem =>
-      Number.isSafeInteger(problem?.contestId) && problem.contestId > 0 && typeof problem.index === 'string' &&
-      /^[A-Z0-9]+$/.test(problem.index)
-    ).map(problem => ({
-      ...problem, letter: problem.contestId + problem.index,
-      difficulty: problem.rating == null ? 'Unrated' : problem.rating < 1400 ? 'Easy' : problem.rating < 1900 ? 'Medium' : 'Hard'
-    })) };
-  } catch {
-    codeforces.status = 'error';
+    const { problem } = await requestJson('/api/codeforces?' + new URLSearchParams({ contest: contestId, index }), { signal });
+    entry = problem;
+  } catch (error) {
+    statementError = error.status ?? 'network';
   }
-  if (inCodeforcesArchive()) renderProblems();
+  return codeforcesPractice({
+    title: 'Codeforces ' + contestId + index, rating: null, tags: [], ...entry, contestId, index, statementError,
+    source: { name: 'Codeforces', url: `https://codeforces.com/problemset/problem/${contestId}/${index}` }
+  });
+}
+
+function selectPracticeSet(next) {
+  if (next !== codeforcesOption) cancelCodeforcesSearch();
+  archiveSet = next;
+  setPicker.value = next;
+  const url = new URL(window.location.href);
+  if (next) url.searchParams.set('practice', next);
+  else url.searchParams.delete('practice');
+  history.replaceState(null, '', url);
+}
+
+function renderLinkedPractice(provider) {
+  const platform = linkedPractice[provider];
+  find('#linked-practice-heading').textContent = platform.name + ' practice';
+  find('#linked-practice-url').placeholder = 'https://' + platform.host + platform.path('problem-name');
+  const links = service.recentPracticeLinks(provider).map(link => linkedPracticeProblem(provider, link.slug)).filter(Boolean);
+  find('#linked-practice-recent').hidden = !links.length;
+  find('#linked-practice-recent-links').innerHTML = links.map(problem =>
+    `<li><a class="challenge-link" href="#${problem.provider}/${problem.slug}">${html(problem.title)}</a></li>`).join('');
 }
 
 function renderProblems() {
   const external = inCodeforcesArchive();
-  if (external && codeforces.status === 'idle') void loadCodeforces();
-  const progress = service.getProgress(isActive() ? attempt.id : undefined);
+  const inContest = route()[0] === 'contest';
+  const provider = !inContest && linkedProvider(archiveSet);
+  const showLinks = Boolean(provider);
+  find('#linked-practice').hidden = !showLinks;
+  find('#practice-table-region').hidden = showLinks;
+  if (showLinks) {
+    renderLinkedPractice(provider);
+    return;
+  }
+  if (external) loadCodeforces();
+  const progress = external ? undefined : service.getProgress(inContest ? attempt?.id : undefined);
   const options = external ? codeforces.problems : browsableProblems();
-  const visible = options.filter(problem => {
+  const terms = search.replace(/#?(\d+)\s*[/.-]\s*([a-z]\d*)\b/g, '$1$2').split(/\s+/).filter(Boolean);
+  const visible = external ? options : options.filter(problem => {
     const matchesDifficulty = filter === 'all' || problem.difficulty.toLowerCase() === filter;
     const words = [problem.title, problem.letter, ...problem.tags].join(' ').toLowerCase();
-    return matchesDifficulty && words.includes(search);
+    return matchesDifficulty && terms.every(term => words.includes(term));
   });
-  const lastPage = Math.max(0, Math.ceil(visible.length / problemsPerPage) - 1);
-  problemPage = Math.min(problemPage, lastPage);
+  const total = external ? codeforces.total : visible.length;
+  const lastPage = Math.max(0, Math.ceil(total / problemsPerPage) - 1);
+  if (!external) problemPage = Math.min(problemPage, lastPage);
   const start = problemPage * problemsPerPage;
-  const page = visible.slice(start, start + problemsPerPage);
+  const page = external ? options : visible.slice(start, start + problemsPerPage);
 
-  find('#codeforces-link').hidden = !external;
   find('#problem-status-heading').hidden = external;
   find('#problem-points-heading').textContent = external ? 'Rating' : 'Points';
 
   find('#problem-rows').innerHTML = page.map(problem => {
     const solved = progress?.accepted[problem.id];
-    const href = external ? `https://codeforces.com/problemset/problem/${problem.contestId}/${problem.index}` : '#solve/' + encodeURIComponent(problem.id);
-    const tags = external ? [problem.letter, ...problem.tags] : problem.tags;
+    const href = problem.codeforces ? `#codeforces/${problem.contestId}/${problem.index}`
+      : (inContest ? '#contest-solve/' : '#solve/') + encodeURIComponent(problem.id);
+    const tags = problem.codeforces ? [problem.letter, ...(!external ? ['Codeforces'] : []), ...problem.tags] : problem.tags;
     return `
       <tr>
-        ${external ? '' : `<td class="problem-status">
+        ${external ? '' : problem.codeforces ? '<td class="problem-status"><span class="sr-only">Practice with public examples</span><span aria-hidden="true">—</span></td>' : `<td class="problem-status">
           <span class="problem-state ${solved ? 'solved' : 'unsolved'}" aria-hidden="true">${solved ? icon('check') : ''}</span>
           <span class="sr-only">${solved ? 'Solved' : 'Unsolved'}</span>
         </td>`}
-        <td><a class="challenge-link" href="${html(href)}" ${external ? 'target="_blank" rel="noopener noreferrer"' : ''}>${html(problem.title)}</a><span class="problem-tags">${html(tags.join(' · '))}</span></td>
+        <td><a class="challenge-link" href="${html(href)}">${html(problem.title)}</a><span class="problem-tags">${html(tags.join(' · '))}</span></td>
         <td>${difficulty(problem)}</td>
-        <td class="points">${external ? problem.rating ?? '—' : problem.points}</td>
+        <td class="points">${external ? problem.rating ?? '—' : problem.codeforces ? '—' : problem.points}</td>
       </tr>
     `;
   }).join('') || `<tr><td class="empty" colspan="${external ? 3 : 4}">` +
     (external && codeforces.status === 'loading' ? 'Loading Codeforces problems…'
       : external && codeforces.status === 'error' ? 'The Codeforces catalog is unavailable. <button class="button subtle" type="button" data-action="retry-codeforces">Retry</button>'
-      : options.length ? 'No problems match your filters.'
+      : external || options.length ? 'No problems match your filters.'
       : catalogStatus === 'error' ? 'Could not load the catalog. Refresh to try again.'
-      : route()[0] === 'arena' && contest?.problemCount && eventPhase(contest) !== 'Ended' ? 'Challenges are available inside the contest workspace when you join.'
+      : inContest && !isActive() ? 'Join an open event to see its challenges.'
       : 'No challenges are available.') + '</td></tr>';
 
   find('#problem-count').textContent = external && codeforces.status !== 'ready' ? ''
-    : lastPage ? `Showing ${start + 1}–${start + page.length} of ${visible.length} matching problems`
-    : `Showing ${visible.length} of ${options.length} problems`;
+    : lastPage ? `Showing ${start + 1}–${start + page.length} of ${total} matching problems`
+    : `Showing ${total} of ${external ? total : options.length} problems`;
   find('#problem-pages').hidden = lastPage === 0;
   find('#previous-problems').disabled = problemPage === 0;
-  find('#next-problems').disabled = problemPage === lastPage;
+  find('#next-problems').disabled = problemPage >= lastPage;
+}
+
+function currentBoard(eventId) {
+  const current = standings.get(eventId);
+  const status = current?.failed ? 'error'
+    : current || (eventId === undefined && catalogStatus === 'ready') ? 'ready'
+    : catalogStatus === 'error' ? 'error' : 'loading';
+  const rows = current?.rows ?? noStandingsRows;
+  const previous = standingsViews.get(eventId);
+  if (previous?.status === status && previous.rows === rows) return previous;
+  const board = { status, rows, eventId: eventId ?? undefined };
+  standingsViews.set(eventId, board);
+  return board;
+}
+
+function eventBoards() {
+  return [...catalog.events, ...(catalog.archivedEvents ?? [])].sort((left, right) => (right.startsAt ?? 0) - (left.startsAt ?? 0));
+}
+
+function selectedStandingsEvent() {
+  const events = eventBoards();
+  return events.find(event => event.id === standingsEventId) ?? events.find(event => event.id === contest?.id) ?? events[0];
+}
+
+function setStandingsEvent(nextId) {
+  standingsEventId = nextId;
+  const url = new URL(window.location.href);
+  url.searchParams.set('standings', nextId);
+  history.replaceState(null, '', url);
 }
 
 function renderStandings() {
-  const current = standings.eventId === contest?.id ? standings : { rows: [], loading: true };
-  const status = catalogStatus !== 'ready' ? catalogStatus
-    : current.loading ? 'loading' : current.failed || (contest && !user) ? 'error' : 'ready';
-  const sidebar = find('#sidebar-standings-label');
-  sidebar.textContent = contest?.name ?? '';
-  sidebar.hidden = !contest;
+  const view = route()[0];
+  const usingEventBoard = view === 'event-leaderboard';
+  const selected = selectedStandingsEvent();
+  const label = find('#sidebar-standings-label');
+  label.textContent = view === 'contest' ? contest?.name ?? '' : 'Practice';
+  label.hidden = view === 'contest' && !contest;
+  const link = find('#problem-standings-link');
+  link.href = view === 'contest' ? '#event-leaderboard' : '#leaderboard';
+  link.toggleAttribute('data-event-standings', view === 'contest');
+
   const title = find('#standings-event');
-  title.textContent = contest?.name ?? '';
-  title.hidden = !contest || !standingsPickerField.hidden;
-  for (const region of [find('#rank-preview'), find('#leaderboard-rows')]) {
-    region.setAttribute('aria-busy', String(status === 'loading'));
+  title.textContent = selected?.title ?? '';
+  title.hidden = !usingEventBoard || !selected;
+  find('#leaderboard-heading').textContent = usingEventBoard ? 'Event Leaderboard' : 'Practice Leaderboard';
+  find('#standings-description').textContent = usingEventBoard
+    ? 'Scores from participants who joined the selected event.'
+    : 'Points earned by solving practice problems.';
+  standingsPickerField.hidden = !usingEventBoard || !selected;
+  const options = eventBoards().map(event =>
+    `<option value="${html(event.id)}">${html(event.title)}${eventPhase(event) === 'Ended' ? ' (Ended)' : ''}</option>`
+  ).join('');
+  if (standingsPicker.innerHTML !== options) standingsPicker.innerHTML = options;
+  if (selected) standingsPicker.value = selected.id;
+  for (const [tab, current] of [[find('#practice-standings-tab'), !usingEventBoard], [find('#event-standings-tab'), usingEventBoard]]) {
+    if (current) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
   }
-  updateDashboard({ ranks: { status, rows: status === 'ready' ? current.rows : [], eventId: contest?.id } });
+
+  const ranks = currentBoard(null);
+  const featuredRanks = currentBoard(contest?.id);
+  const tableRanks = usingEventBoard ? currentBoard(selected?.id) : ranks;
+  find('#leaderboard-rows').setAttribute('aria-busy', String(tableRanks.status === 'loading'));
+  find('#rank-preview').setAttribute('aria-busy', String((view === 'contest' ? featuredRanks : ranks).status === 'loading'));
+  updateDashboard({ ranks, featuredRanks, tableRanks, contestProblems: view === 'contest' });
 }
 
 function setStandings(eventId, rows) {
-  if (standings.eventId === eventId && !standings.loading && !standings.failed) {
-    const before = standings.rows;
-    if (JSON.stringify(before) === JSON.stringify(rows)) return;
+  const current = standings.get(eventId);
+  if (current && !current.failed) {
+    if (JSON.stringify(current.rows) === JSON.stringify(rows)) return;
     const leader = rows[0];
-    const previousLeader = before[0];
-    if (leader && (leader.key !== previousLeader?.key || leader.name !== previousLeader?.name || leader.score !== previousLeader?.score)) {
+    const previousLeader = current.rows[0];
+    if (eventId === contest?.id && leader && leader.score > 0 &&
+        (leader.key !== previousLeader?.key || leader.score !== previousLeader?.score)) {
       updateDashboard({ wireUpdate: leader.name + ' leads with ' + leader.score + ' pts' });
     }
   }
-  standings = { eventId, rows };
+  standings.set(eventId, { rows });
   renderStandings();
 }
 
-async function refreshStandings(publish = true) {
-  const id = contest?.id;
-  const sequence = ++standingsSequence;
-  if (!id || !user) {
-    standings = { eventId: id, rows: [] };
-    renderStandings();
-    return;
+async function refreshStandings(...eventIds) {
+  if (!eventIds.length) {
+    const [view] = route();
+    if (view === 'arena') eventIds = [null, contest?.id];
+    else if (view === 'event-leaderboard') eventIds = [selectedStandingsEvent()?.id];
+    else if (['contest', 'contest-solve', 'results'].includes(view)) eventIds = [contest?.id];
+    else if (['leaderboard', 'problems'].includes(view)) eventIds = [null];
   }
-  if (standings.eventId !== id || standings.failed) {
-    standings = { eventId: id, rows: [], loading: true };
-    renderStandings();
-  }
-  try {
-    const rows = await service.loadStandings(id, { publish });
-    if (sequence === standingsSequence && id === contest?.id) setStandings(id, rows);
-  } catch {
-    if (sequence !== standingsSequence || id !== contest?.id || (!standings.loading && !standings.failed)) return;
-    standings = { eventId: id, rows: [], failed: true };
-    renderStandings();
-  }
+  renderStandings();
+  if (!user) return;
+  const now = performance.now();
+  const fresh = id => now - (standingsReadAt.get(id) ?? -Infinity) < standingsFreshFor;
+  await Promise.all([...new Set(eventIds)].filter(id => id !== undefined && !standingsRequests.has(id) && !fresh(id)).map(async id => {
+    standingsRequests.add(id);
+    const previous = standings.get(id);
+    try {
+      const rows = await service.loadStandings(id);
+      standingsReadAt.set(id, performance.now());
+      if (standings.get(id) === previous) setStandings(id, rows);
+    } catch {
+      if (standings.get(id) === previous && !previous?.rows?.length) {
+        standings.set(id, { rows: [], failed: true });
+        renderStandings();
+      }
+    } finally {
+      standingsRequests.delete(id);
+    }
+  }));
+}
+
+function liveEventId() {
+  const [view] = route();
+  if (view === 'event-leaderboard') return selectedStandingsEvent()?.id;
+  if (view === 'arena' || view === 'contest') return contest?.id;
 }
 
 const liveRankings = createLiveRankings({
   receive(id, rows) {
-    if (id === contest?.id && user) setStandings(id, rows);
+    if (id === liveEventId() && user) setStandings(id, rows);
   },
   fallback() {
-    if (contest && !document.hidden) void refreshStandings(false);
+    if (!document.hidden) void refreshStandings(liveEventId());
   }
 });
 
 function syncLiveRankings() {
-  const visible = !arena.hidden || !leaderboard.hidden || (!problemView.hidden && isActive());
-  liveRankings.follow(!document.hidden && visible && user ? contest?.id : undefined);
+  liveRankings.follow(!document.hidden && user ? liveEventId() : undefined);
 }
 
 const reasons = {
@@ -336,7 +495,7 @@ function renderResults() {
     <div class="results-stats">
       <div><span>Score</span><strong>${score} / ${total}</strong></div>
       <div><span>Challenges solved</span><strong>${solved.length} / ${problems.length}</strong></div>
-      <div><span>Tab switches</span><strong>${attempt.tabSwitches}</strong></div>
+      ${attempt.event?.tabSwitchRule === false ? '' : `<div><span>Tab switches</span><strong>${attempt.tabSwitches}</strong></div>`}
     </div>
     <div class="leaderboard-card table-scroll">
       <table class="leaderboard-table">
@@ -352,31 +511,52 @@ function renderResults() {
       </table>
     </div>
     <p class="results-note">Your submitted code is saved to your account. Your score reflects the checks it passed.</p>
-    <div class="results-actions"><a class="button primary" href="#leaderboard">View Leaderboard</a><a class="button secondary" href="#problems">Practice Problems</a></div>
+    <div class="results-actions"><a class="button primary" href="#event-leaderboard" data-event-standings>View Event Leaderboard</a><a class="button secondary" href="#problems">Practice Problems</a></div>
   `;
 }
 
 async function renderRoute(focus = false) {
   const sequence = ++routeSequence;
+  statementRequest?.abort();
   activeWorkspace?.destroy();
   activeWorkspace = undefined;
 
-  const [view, problemId] = route();
+  const [view, problemId, codeforcesIndex] = route();
+  if (!inCodeforcesArchive()) cancelCodeforcesSearch();
+  const external = view === 'codeforces-solve';
+  const linked = view === 'linked-solve';
+  const inContest = view === 'contest' || view === 'contest-solve';
+  const isSolve = external || linked || view === 'solve' || view === 'contest-solve';
   let problem;
-  const challengeList = isActive() ? problems : numberChallenges(catalog.problems);
-  if (view === 'solve') problem = challengeList.find(item => item.id === problemId);
+  let challengeList = inContest ? (isActive() ? problems : []) : catalog.problems;
+  if (!external && !linked && isSolve) problem = challengeList.find(item => item.id === problemId);
+  if (view === 'solve' && !problem && isActive() && problems.some(item => item.id === problemId)) {
+    navigate('#contest-solve/' + problemId);
+    return;
+  }
+  if (problem && !inContest) {
+    const practiceSets = catalog.sets.filter(set => set.practiceAvailable !== false);
+    const selectedSet = practiceSets.find(set => set.id === archiveSet);
+    const set = selectedSet && setProblems(selectedSet, [problem]).length ? selectedSet
+      : practiceSets.find(set => set.id === problem.setId)
+        ?? practiceSets.find(set => set.sharedChallengeIds?.includes(problem.id));
+    challengeList = numberChallenges(setProblems(set ?? { id: problem.setId }, catalog.problems), false);
+    problem = challengeList.find(item => item.id === problemId);
+  }
 
   arena.hidden = view !== 'arena';
-  problemView.hidden = view !== 'problems' && !(view === 'arena' && isActive());
-  find('.catalog-picker').hidden = isActive() || view !== 'problems';
+  problemView.hidden = view !== 'problems' && view !== 'contest';
+  find('.catalog-picker').hidden = view !== 'problems';
+  find('.rule-card').hidden = view !== 'contest' || !isActive();
+  find('#open-contest-workspace').hidden = view !== 'contest' || !isActive();
   problemView.classList.toggle('archive-only', view === 'problems');
-  leaderboard.hidden = view !== 'leaderboard';
-  workspace.hidden = view !== 'solve';
+  leaderboard.hidden = view !== 'leaderboard' && view !== 'event-leaderboard';
+  workspace.hidden = !isSolve;
   resultsView.hidden = view !== 'results';
-  find('#problems-heading').textContent = isActive() ? 'Contest Problems' : 'Problem Archive';
+  find('#problems-heading').textContent = inContest ? 'Contest Problems' : 'Problem Archive';
 
-  const section = ['#divisions', '#club', '#featured-battle'].includes(window.location.hash) ? find(window.location.hash) : null;
-  const nav = view === 'solve' ? 'problems' : view === 'results' ? 'arena'
+  const section = ['#club', '#featured-battle'].includes(window.location.hash) ? find(window.location.hash) : null;
+  const nav = external || linked || view === 'solve' ? 'problems' : inContest || view === 'results' ? 'arena'
     : section && section.id !== 'featured-battle' ? section.id : view;
   for (const link of document.querySelectorAll('[data-nav]')) {
     if (link.dataset.nav === nav) link.setAttribute('aria-current', 'page');
@@ -386,23 +566,47 @@ async function renderRoute(focus = false) {
   updateDashboard({ view: nav });
   if (view === 'arena') renderPracticeProgress();
   if (!problemView.hidden) renderProblems();
-  if (view !== 'solve') void refreshStandings();
+  if (!isSolve) void refreshStandings();
   syncLiveRankings();
   if (view === 'results') renderResults();
 
-  if (view === 'solve') {
+  if (isSolve) {
+    if (external) {
+      const practiceSet = catalog.sets.find(set => set.id === archiveSet);
+      const contextSets = practiceSet ? [practiceSet] : archiveSet ? [] : catalog.sets;
+      if (!contextSets.some(set => set.codeforcesProblems?.some(problem => matchesCodeforces(problem, problemId, codeforcesIndex)))) {
+        selectPracticeSet(codeforcesOption);
+      }
+      workspace.innerHTML = '<p class="notice" role="status">Loading Codeforces statement…</p>';
+      statementRequest = new AbortController();
+      problem = await codeforcesChallenge(problemId, codeforcesIndex, statementRequest.signal);
+      if (sequence !== routeSequence) return;
+      statementRequest = undefined;
+      challengeList = [];
+    } else if (linked) {
+      problem = linkedPracticeProblem(codeforcesIndex, problemId);
+      if (problem) {
+        selectPracticeSet('external:' + problem.provider);
+        service.rememberPracticeLink(problem);
+      }
+      challengeList = [];
+    }
     if (!problem) {
-      workspace.innerHTML = '<div class="page-heading"><h1>Problem not found</h1></div><a class="button secondary" href="#problems">Browse Problems</a>';
+      workspace.innerHTML = inContest && !isActive()
+        ? `<div class="page-heading"><h1>Contest workspace closed</h1></div><a class="button secondary" href="${selectedAttempt() ? '#results' : '#arena'}">${selectedAttempt() ? 'View Results' : 'Return to Arena'}</a>`
+        : `<div class="page-heading"><h1>Problem not found</h1></div><a class="button secondary" href="${inContest ? '#contest' : '#problems'}">Browse Problems</a>`;
     } else {
       workspace.innerHTML = '<p class="notice" role="status">Loading challenge…</p>';
       try {
         const { mountWorkspace } = await import('./workspace.js');
         if (sequence !== routeSequence) return;
-        const neighbors = isActive() ? challengeList : challengeList.filter(item => item.setId === problem.setId);
-        activeWorkspace = mountWorkspace(workspace, problem, neighbors, isActive() ? attempt : null, service, accepted => {
+        if (inContest) service.rememberProblem(attempt.id, problem.id);
+        activeWorkspace = mountWorkspace(workspace, problem, challengeList, inContest ? attempt : null, service, accepted => {
           announce(accepted.title + ' accepted.');
-          if (isActive()) void refreshStandings();
-          else renderPracticeProgress();
+          if (!inContest) renderPracticeProgress();
+          const board = inContest ? contest?.id : null;
+          standingsReadAt.delete(board);
+          void refreshStandings(board);
         });
       } catch {
         if (sequence !== routeSequence) return;
@@ -454,7 +658,8 @@ function openDialog(type, heading, body, buttons) {
 const dismiss = '<button class="button secondary" data-action="dismiss">Close</button>';
 const ruleText = () => `<p>${contest.problemCount ?? problems.length} challenges · Up to ${contest.durationMinutes} minutes per attempt.</p>
   ${contest.startsAt ? '<p>Contest window ' + html(dateRange(contest)) + '. Attempts close when the event ends.</p>' : ''}
-  <p>The first two times you switch away from the contest tab, you’ll receive a warning. The third switch automatically submits the contest and saves your drafts.</p>`;
+  ${contest.tabSwitchRule === false ? '<p>Tab switches are allowed during this event.</p>'
+    : '<p>The first two times you switch away from the contest tab, you’ll receive a warning. The third switch automatically submits the contest and saves your drafts.</p>'}`;
 
 function showPendingDialog() {
   if (document.hidden) return;
@@ -464,7 +669,7 @@ function showPendingDialog() {
       '<button class="button primary" data-action="dismiss" autofocus>View Results</button>');
     return;
   }
-  if (isActive() && attempt.tabSwitches > (attempt.warningsSeen ?? 0) && dialog.dataset.type !== 'warning') {
+  if (isActive() && attempt.event?.tabSwitchRule !== false && attempt.tabSwitches > (attempt.warningsSeen ?? 0) && dialog.dataset.type !== 'warning') {
     const remaining = demoContest.warningsAllowed - attempt.tabSwitches;
     const note = remaining === 0 ? 'The next tab switch will automatically submit your contest.' : 'You have one warning left. Your contest submits automatically on the third switch.';
     openDialog('warning', `Tab switch warning ${attempt.tabSwitches} of ${demoContest.warningsAllowed}`,
@@ -500,7 +705,10 @@ async function judgeFinalDrafts() {
     announce(error.message || 'Submitted drafts are saved. Reload this page to retry judging.');
   } finally {
     judgingFinalDrafts = false;
-    if (scoreChanged) void refreshStandings();
+    if (scoreChanged) {
+      standingsReadAt.delete(submitted.contestId);
+      void refreshStandings(submitted.contestId);
+    }
   }
 }
 
@@ -530,8 +738,8 @@ async function checkAttemptTiming() {
   checkingAttempt = true;
   nextAttemptCheck = performance.now() + 10_000;
   try {
-    const updated = await service.selectContest(attempt.contestId, true);
-    if (!isActive() || finishing || switching) return;
+    const updated = await service.selectContest(attempt.contestId, true, { knownVersion: attempt.version });
+    if (updated === undefined || !isActive() || finishing || switching) return;
     applyAttemptUpdate(updated);
     if (!isActive()) settleAttempt();
     else refreshSession();
@@ -582,14 +790,19 @@ function startTimer() {
 }
 
 function resume() {
-  const next = problems.find(problem => !attempt.accepted[problem.id]) ?? problems[0];
+  const lastProblem = service.lastProblem(attempt.id);
+  const latestDraft = Object.entries(attempt.draftVersions ?? {}).filter(([id]) => !id.includes(':'))
+    .sort(([, left], [, right]) => right - left)[0]?.[0];
+  const next = problems.find(problem => problem.id === lastProblem)
+    ?? problems.find(problem => problem.id === latestDraft)
+    ?? problems.find(problem => !attempt.accepted[problem.id]) ?? problems[0];
   if (!next) return;
-  const route = '#solve/' + next.id;
+  const route = '#contest-solve/' + next.id;
   if (window.location.hash === route) void renderRoute();
   else navigate(route);
 }
 
-async function selectEvent(nextId = eventId) {
+async function selectEvent(nextId) {
   const sequence = ++selectionVersion;
   selecting = true;
   refreshSession();
@@ -597,10 +810,12 @@ async function selectEvent(nextId = eventId) {
     const existing = await service.selectContest(nextId, Boolean(user));
     if (sequence !== selectionVersion) return false;
     attempt = existing;
+    if (existing) eventId = existing.contestId;
+    return true;
   } catch (error) {
     if (sequence !== selectionVersion) return false;
-    attempt = service.getAttempt();
     showMessage(error.message || 'Could not load your contest attempt.');
+    return false;
   } finally {
     if (sequence === selectionVersion) {
       selecting = false;
@@ -608,7 +823,6 @@ async function selectEvent(nextId = eventId) {
       startTimer();
     }
   }
-  return true;
 }
 
 function redirectToLogin() {
@@ -631,7 +845,8 @@ const openProfile = bindProfile({
     user = { ...user, ...profile };
     showAccount();
     announce('Profile saved.');
-    void refreshStandings();
+    standingsReadAt.clear();
+    void refreshStandings(null, liveEventId() ?? contest?.id);
   },
   onExpired: redirectToLogin
 });
@@ -649,7 +864,8 @@ async function startContest() {
     closeDialog();
     syncSelection();
     startTimer();
-    void refreshStandings();
+    standingsReadAt.delete(contest.id);
+    void refreshStandings(contest.id);
     if (isActive()) resume();
     else navigate('#results');
   } catch (error) {
@@ -672,6 +888,7 @@ async function reportSwitches() {
     }
     if (!isActive()) {
       switchQueue.length = 0;
+      service.pendingTabSwitches(attempt.id);
       settleAttempt();
     } else {
       refreshSession();
@@ -690,6 +907,14 @@ function closeDialog() {
 }
 
 document.addEventListener('click', event => {
+  const eventStandingsLink = event.target.closest('a[data-event-standings]');
+  if (eventStandingsLink && contest) {
+    setStandingsEvent(contest.id);
+    if (route()[0] === 'event-leaderboard') {
+      syncLiveRankings();
+      void refreshStandings();
+    }
+  }
   const button = event.target.closest('button[data-action]');
   if (!button) return;
 
@@ -697,9 +922,12 @@ document.addEventListener('click', event => {
     case 'profile':
       if (user) openProfile(user);
       break;
+    case 'retry-codeforces-statement':
+      if (route()[0] === 'codeforces-solve') void renderRoute();
+      break;
     case 'retry-codeforces':
       if (inCodeforcesArchive() && codeforces.status === 'error') {
-        void loadCodeforces();
+        codeforces.key = undefined;
         renderProblems();
       }
       break;
@@ -801,8 +1029,7 @@ practiceSearch.addEventListener('input', event => {
 });
 
 arenaActions.searchArchive = query => {
-  archiveSet = '';
-  setPicker.value = '';
+  selectPracticeSet('');
   filter = 'all';
   for (const choice of document.querySelectorAll('[data-filter]')) {
     choice.setAttribute('aria-pressed', String(choice.dataset.filter === 'all'));
@@ -834,9 +1061,9 @@ document.addEventListener('visibilitychange', () => {
   wasHidden = hidden;
   syncLiveRankings();
   if (hidden) {
-    if (newlyHidden && isActive()) {
+    if (newlyHidden && isActive() && attempt.event?.tabSwitchRule !== false) {
       activeWorkspace?.captureDraft();
-      switchQueue.push(crypto.randomUUID());
+      switchQueue.push(service.queueTabSwitch());
       if (dialog.dataset.type === 'warning') closeDialog();
       void reportSwitches();
     } else {
@@ -856,7 +1083,6 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('storage', event => {
   if (event.key === storageKey) {
-    attempt = service.getAttempt();
     if (!problemView.hidden) renderProblems();
     if (!arena.hidden) renderPracticeProgress();
     if (!arena.hidden || !leaderboard.hidden || !problemView.hidden) void refreshStandings();
@@ -868,7 +1094,11 @@ window.addEventListener('pagehide', () => {
   void activeWorkspace?.flush();
 });
 window.addEventListener('pageshow', syncLiveRankings);
-window.addEventListener('hashchange', () => void renderRoute(true));
+window.addEventListener('hashchange', () => {
+  archiveSet = new URLSearchParams(window.location.search).get('practice') ?? '';
+  setPicker.value = archiveSet;
+  void renderRoute(true);
+});
 
 async function selectPublishedEvent(nextId) {
   if (isActive() || !catalog.events.some(event => event.id === nextId)) return;
@@ -880,19 +1110,40 @@ async function selectPublishedEvent(nextId) {
   updateDashboard({ wireUpdate: undefined });
   syncSelection();
   renderStandings();
-  if (await selectEvent()) {
+  if (await selectEvent(eventId)) {
     void renderRoute();
     void judgeFinalDrafts();
   }
 }
 
 arenaActions.selectEvent = nextId => { void selectPublishedEvent(nextId); };
-standingsPicker.addEventListener('change', () => void selectPublishedEvent(standingsPicker.value));
+standingsPicker.addEventListener('change', () => {
+  setStandingsEvent(standingsPicker.value);
+  syncLiveRankings();
+  void refreshStandings();
+});
 
 setPicker.addEventListener('change', () => {
-  archiveSet = setPicker.value;
+  selectPracticeSet(setPicker.value);
+  find('#linked-practice-form').reset();
+  find('#linked-practice-error').hidden = true;
   problemPage = 0;
   renderProblems();
+});
+
+find('#linked-practice-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const provider = linkedProvider(archiveSet);
+  if (!provider) return;
+  const problem = problemFromPracticeLink(provider, find('#linked-practice-url').value.trim());
+  const error = find('#linked-practice-error');
+  error.hidden = Boolean(problem);
+  if (!problem) {
+    error.textContent = 'Enter a public ' + linkedPractice[provider].name + ' practice problem URL.';
+    return;
+  }
+  event.target.reset();
+  navigate('#' + problem.provider + '/' + problem.slug);
 });
 
 async function initialize() {
@@ -910,16 +1161,30 @@ async function initialize() {
   if (sessionRequest.status === 'fulfilled') {
     user = sessionRequest.value.user;
     if (!user) return redirectToLogin();
+    service.setPracticeAccepted(sessionRequest.value.practiceAccepted);
   } else {
     showMessage('Could not check your session. Refresh to try again.');
   }
   showAccount();
-  const requestedEvent = eventId;
+  const requestedEvent = catalog.events.some(event => event.id === eventId) ? eventId : null;
   syncSelection();
-  await selectEvent(requestedEvent ?? eventId);
+  await selectEvent(requestedEvent);
+  if (!requestedEvent && !attempt && eventId) await selectEvent(eventId);
+  if (isActive() && !requestedEvent) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('event', attempt.contestId);
+    history.replaceState(null, '', url);
+  }
+  if (attempt && attempt.event?.tabSwitchRule !== false) {
+    switchQueue.push(...service.pendingTabSwitches(attempt.id));
+  }
   await renderRoute();
-  showPendingDialog();
+  if (switchQueue.length) void reportSwitches();
+  else showPendingDialog();
   void judgeFinalDrafts();
+  setInterval(() => {
+    if (!document.hidden && ['arena', 'leaderboard', 'problems'].includes(route()[0])) void refreshStandings(null);
+  }, 15_000);
 }
 
 void initialize();
