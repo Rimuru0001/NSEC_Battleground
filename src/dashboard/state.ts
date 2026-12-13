@@ -21,6 +21,9 @@ export interface Battle {
   problemCount: number;
 }
 
+type ScheduleEvent = Pick<Battle, 'id' | 'title' | 'startsAt' | 'endsAt'> &
+  Partial<Pick<Battle, 'durationMinutes' | 'problemCount'>>;
+
 export interface Rank {
   key?: string;
   name: string;
@@ -44,6 +47,8 @@ export interface DashboardState {
   status: Status;
   events: Battle[];
   upcoming: Battle[];
+  running: Battle[];
+  past: ScheduleEvent[];
   event?: Battle;
   phase: Phase;
   problems: Problem[];
@@ -52,6 +57,7 @@ export interface DashboardState {
   activeDays: string[];
   active: boolean;
   signedIn: boolean;
+  profile?: { name: string; displayName?: string; photo?: string | null };
   selecting: boolean;
   hasResult: boolean;
   remaining?: number;
@@ -69,6 +75,8 @@ let state: DashboardState = {
   status: 'loading',
   events: [],
   upcoming: [],
+  running: [],
+  past: [],
   problems: [],
   searchProblems: [],
   solved: {},

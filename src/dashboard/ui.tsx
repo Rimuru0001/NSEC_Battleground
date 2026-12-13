@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Difficulty, Status } from './state';
+import type { Difficulty } from './state';
 
 export const formatNumber = new Intl.NumberFormat();
 export const battleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -21,15 +21,10 @@ export function SkeletonList({ length = 3 }: { length?: number }) {
   return Array.from({ length }, (_, index) => <li key={index} className="skeleton-row" aria-hidden="true"><Skeleton /></li>);
 }
 
-export function CardHeading({ id, title, icon, children }: { id: string; title: string; icon?: string; children?: ReactNode }) {
-  return <div className="dashboard-heading"><h2 id={id}>{icon && <Icon name={icon} />}{title}</h2>{children}</div>;
-}
-
-export function Stat({ id, status, label, value }: { id: string; status: Status; label: string; value: number }) {
-  return <div>
-    <dt>{label}</dt>
-    <dd id={id} aria-busy={status === 'loading'} className={status === 'error' ? 'stat-unavailable' : undefined}>
-      {status === 'loading' ? <span className="sr-only">Loading</span> : status === 'error' ? 'Unavailable' : formatNumber.format(value)}
-    </dd>
-  </div>;
+export function CardHeading({ id, title, icon, workspaceIcon, children }: {
+  id: string; title: string; icon?: string; workspaceIcon?: string; children?: ReactNode;
+}) {
+  return <div className="dashboard-heading"><h2 id={id}>{icon && <Icon name={icon} />}
+    {workspaceIcon && <span className="workspace-heading-icon"><Icon name={workspaceIcon} /></span>}
+    {title}</h2>{children}</div>;
 }

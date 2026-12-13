@@ -1,76 +1,41 @@
-.sign-in-shell {
-  display: grid;
-  align-content: center;
-  min-height: 525px;
-  padding-block: 40px;
+.sign-in-page .header-inner { justify-content: space-between; }
+.sign-in-shell { padding-block: clamp(18px, 4vw, 50px) clamp(38px, 7vw, 90px); }
+.sign-in-panel {
+  grid-template-columns: minmax(0, 1.42fr) minmax(260px, 1fr);
+  gap: clamp(18px, 4.8vw, 68px);
+  min-height: 415px;
+  padding: clamp(20px, 4vw, 56px);
 }
-.sign-in-card {
-  display: grid;
-  grid-template-columns: minmax(0, .92fr) minmax(0, 1fr);
-  width: min(100% - 44px, 870px);
-  min-height: 385px;
-  overflow: hidden;
+.sign-in-intro h1 { font-size: clamp(2.4rem, 5.25vw, 4.5rem); }
+.sign-in-content {
+  padding: clamp(20px, 2.7vw, 36px);
   border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-.sign-in-art {
-  position: relative;
-  display: grid;
-  min-height: 175px;
-  place-items: center;
-  overflow: hidden;
-  background:
-    radial-gradient(var(--hero-grid) 1px, transparent 1px) center / 16px 16px,
-    linear-gradient(140deg, var(--hero-bg), var(--hero-end));
-  border-right: 1px solid var(--border);
-}
-.sign-in-glyph {
-  position: relative;
-  display: grid;
-  width: clamp(86px, 15vw, 140px);
-  aspect-ratio: 1;
-  place-items: center;
-  border: 1px solid #39574a;
-  border-radius: 24px;
-  background: #12382a;
-  box-shadow: 0 16px 30px #12382a38;
-  color: #a8f2c5;
-}
-.sign-in-glyph::before, .sign-in-glyph::after {
-  position: absolute;
-  inset: -17px;
-  border: 1px solid var(--accent-border);
-  border-radius: 33px;
-  content: "";
-}
-.sign-in-glyph::after { inset: -32px; border-radius: 41px; opacity: .6; }
-.sign-in-glyph svg { width: 53%; height: 53%; stroke-width: 1.5; }
-[data-theme="dark"] .sign-in-glyph {
-  border-color: var(--border-strong);
+  border-radius: 11px;
   background: var(--surface-inset);
-  box-shadow: var(--shadow);
+  color-scheme: dark;
 }
-[data-theme="dark"] .sign-in-glyph::before,
-[data-theme="dark"] .sign-in-glyph::after { border-color: var(--border-strong); }
-.sign-in-content { align-self: center; padding: clamp(24px, 5vw, 54px); }
-.sign-in-content h1 {
-  margin-bottom: 11px;
-  font: 700 clamp(1.95rem, 4vw, 2.65rem)/1.06 var(--display);
-  letter-spacing: -.055em;
+.sign-in-content h2 {
+  margin-bottom: 9px;
+  color: var(--text);
+  font: 700 clamp(1.25rem, 2.2vw, 1.75rem)/1.12 var(--display);
+  letter-spacing: -.035em;
 }
-.sign-in-content p { max-width: 36ch; color: var(--muted); }
-.google-button { width: 100%; min-height: 47px; margin-top: 22px; border-color: var(--border-strong); background: var(--surface); color: var(--text); }
-.google-button:where(a):hover { background: var(--accent-surface); border-color: var(--accent-border); color: var(--accent); }
-.sign-in-message { margin-top: 12px; font-size: .84rem; }
-.sign-in-message.error { color: var(--red); }
+.sign-in-content p { max-width: 39ch; color: var(--muted); font-size: .87rem; }
+.google-button {
+  width: 100%;
+  min-height: 45px;
+  margin-top: 18px;
+  border-color: #e4ddcc;
+  background: #fff;
+  color: #211e18;
+}
+.google-button:where(a):hover { border-color: #dbb94f; background: #fff4c8; color: #211e18; }
+.sign-in-content .sign-in-message { margin-top: 12px; font-size: .8rem; }
+.sign-in-content .sign-in-message.error { color: #ffadba; }
 .sign-in-back { display: inline-block; margin-top: 12px; color: var(--accent); font-size: .85rem; font-weight: 650; }
 .sign-in-back:hover { text-decoration: underline; }
 .sign-in-page noscript { display: block; margin: 12px auto 0; padding-inline: 14px; color: var(--muted); }
-@media (max-width: 600px) {
-  .sign-in-shell { min-height: auto; padding-block: 22px 34px; }
-  .sign-in-card { grid-template-columns: minmax(0, 1fr); width: min(100% - 28px, 425px); min-height: 0; }
-  .sign-in-art { border-right: 0; border-bottom: 1px solid var(--border); }
-  .sign-in-content { padding: 25px 21px; }
+@media (max-width: 690px) {
+  .sign-in-panel { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .sign-in-intro p { margin-top: 12px; font-size: .88rem; }
 }

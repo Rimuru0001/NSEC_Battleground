@@ -57,7 +57,7 @@ const standingsRequests = new Set();
 const standingsReadAt = new Map();
 const standingsFreshFor = 10_000;
 let standingsEventId = new URL(window.location.href).searchParams.get('standings');
-let nextBattleStart = Infinity;
+let nextBattleChange = Infinity;
 let previousPhase = '';
 let toastId = 0;
 let focusPracticeSearch = false;
@@ -139,13 +139,17 @@ function upcomingBattles() {
 
 function renderBattleSchedule() {
   const upcoming = upcomingBattles();
-  nextBattleStart = upcoming[0]?.startsAt ?? Infinity;
+  const now = service.now();
+  nextBattleChange = Math.min(Infinity, ...catalog.events.flatMap(({ startsAt, endsAt }) =>
+    [startsAt, endsAt].filter(time => time != null && time > now)));
   updateDashboard({
     status: catalogStatus,
     events: catalog.events,
     event: contest && { ...contest, title: contest.name, problemCount: contest.problemCount ?? problems.length },
     phase: eventPhase(contest),
     upcoming,
+    running: catalog.events.filter(event => ['Open', 'Live'].includes(eventPhase(event))),
+    past: eventBoards().filter(event => eventPhase(event) === 'Ended'),
     problems: catalog.problems,
     searchProblems: catalog.problems
   });
@@ -285,6 +289,13 @@ function renderProblems() {
   const showLinks = Boolean(provider);
   find('#linked-practice').hidden = !showLinks;
   find('#practice-table-region').hidden = showLinks;
+  const solvedFilter = find('[data-filter="solved"]');
+  solvedFilter.hidden = Boolean(inContest || external || provider);
+  if (solvedFilter.hidden && filter === 'solved') {
+    filter = 'all';
+    solvedFilter.setAttribute('aria-pressed', 'false');
+    find('[data-filter="all"]').setAttribute('aria-pressed', 'true');
+  }
   if (showLinks) {
     renderLinkedPractice(provider);
     return;
@@ -294,9 +305,10 @@ function renderProblems() {
   const options = external ? codeforces.problems : browsableProblems();
   const terms = search.replace(/#?(\d+)\s*[/.-]\s*([a-z]\d*)\b/g, '$1$2').split(/\s+/).filter(Boolean);
   const visible = external ? options : options.filter(problem => {
-    const matchesDifficulty = filter === 'all' || problem.difficulty.toLowerCase() === filter;
+    const matchesFilter = filter === 'solved' ? Object.hasOwn(progress.accepted, problem.id)
+      : filter === 'all' || problem.difficulty.toLowerCase() === filter;
     const words = [problem.title, problem.letter, ...problem.tags].join(' ').toLowerCase();
-    return matchesDifficulty && terms.every(term => words.includes(term));
+    return matchesFilter && terms.every(term => words.includes(term));
   });
   const total = external ? codeforces.total : visible.length;
   const lastPage = Math.max(0, Math.ceil(total / problemsPerPage) - 1);
@@ -371,6 +383,7 @@ function setStandingsEvent(nextId) {
 function renderStandings() {
   const view = route()[0];
   const usingEventBoard = view === 'event-leaderboard';
+  find('#rankings-panel-label').textContent = usingEventBoard ? 'Event standings' : 'Campus rankings';
   const selected = selectedStandingsEvent();
   const label = find('#sidebar-standings-label');
   label.textContent = view === 'contest' ? contest?.name ?? '' : 'Practice';
@@ -555,11 +568,13 @@ async function renderRoute(focus = false) {
   resultsView.hidden = view !== 'results';
   find('#problems-heading').textContent = inContest ? 'Contest Problems' : 'Problem Archive';
 
-  const section = ['#club', '#featured-battle'].includes(window.location.hash) ? find(window.location.hash) : null;
+  const section = ['#club', '#featured-battle', '#upcoming-competitions', '#arena-progress'].includes(window.location.hash) ? find(window.location.hash) : null;
   const nav = external || linked || view === 'solve' ? 'problems' : inContest || view === 'results' ? 'arena'
-    : section && section.id !== 'featured-battle' ? section.id : view;
+    : section && ['club', 'upcoming-competitions'].includes(section.id) ? section.id : view;
+  document.body.dataset.workspacePage = nav;
+  const contestPage = nav === 'upcoming-competitions';
   for (const link of document.querySelectorAll('[data-nav]')) {
-    if (link.dataset.nav === nav) link.setAttribute('aria-current', 'page');
+    if (link.dataset.nav === nav || (link.closest('.header-nav') && nav === 'event-leaderboard' && link.dataset.nav === 'leaderboard')) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
 
@@ -620,6 +635,9 @@ async function renderRoute(focus = false) {
     focusPracticeSearch = false;
     window.scrollTo(0, 0);
     practiceSearch.focus({ preventScroll: true });
+  } else if (contestPage && !dialog.open) {
+    window.scrollTo(0, 0);
+    if (focus) section?.focus({ preventScroll: true });
   } else if (section && !dialog.open) {
     section.scrollIntoView({ block: 'start' });
     if (focus) section.focus({ preventScroll: true });
@@ -773,7 +791,7 @@ function tick() {
     else if (!document.hidden && !checkingAttempt && performance.now() >= nextAttemptCheck) void checkAttemptTiming();
   }
   const phase = eventPhase(contest);
-  if (previousPhase !== phase || service.now() >= nextBattleStart) renderBattleSchedule();
+  if (previousPhase !== phase || service.now() >= nextBattleChange) renderBattleSchedule();
   previousPhase = phase;
   refreshSession();
   if (timer && !isActive() && !catalog.events.some(event => event.startsAt != null && eventPhase(event) !== 'Ended')) {
@@ -831,8 +849,9 @@ function redirectToLogin() {
 }
 
 function showAccount() {
+  updateDashboard({ profile: user ?? undefined });
   find('#student-account').hidden = !user;
-  find('[data-action="profile"]').hidden = !user;
+  find('#site-menu [data-action="profile"]').hidden = !user;
   find('#account-admin').hidden = user?.role !== 'admin';
   if (!user) return;
   const name = user.displayName || user.name;
@@ -942,6 +961,12 @@ document.addEventListener('click', event => {
       openDialog('calendar', 'Battle Calendar', list.length ? `<ul class="battle-calendar">${list.join('')}</ul>` : `<p>${empty}</p>`, dismiss);
       break;
     }
+    case 'event-standings':
+      if (eventBoards().some(item => item.id === button.dataset.event)) {
+        setStandingsEvent(button.dataset.event);
+        navigate('#event-leaderboard');
+      }
+      break;
     case 'select-battle':
       void selectPublishedEvent(button.dataset.event).then(() => {
         if (window.location.hash !== '#featured-battle') navigate('#featured-battle');

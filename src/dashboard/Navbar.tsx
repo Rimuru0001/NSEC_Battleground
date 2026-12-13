@@ -2,15 +2,16 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DashboardState } from './state';
 import { Icon } from './ui';
+import { LiveWire } from './Dashboard';
 
 const CommandPalette = lazy(() => import('./CommandPalette'));
 
 const navigation = [
-  ['arena', 'Arenas'],
-  ['problems', 'Practice'],
-  ['leaderboard', 'Leaderboard'],
-  ['event-leaderboard', 'Event Rankings'],
-  ['club', 'Club']
+  ['arena', 'grid', 'Overview'],
+  ['problems', 'code', 'Practice'],
+  ['upcoming-competitions', 'trophy', 'Contests'],
+  ['leaderboard', 'rankings', 'Leaderboard'],
+  ['club', 'flag', 'Club']
 ];
 
 export function Navbar({ state }: { state: DashboardState }) {
@@ -19,6 +20,10 @@ export function Navbar({ state }: { state: DashboardState }) {
   const seconds = state.remaining;
   const remaining = seconds == null ? '' : `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} remaining`;
   const badge = remaining || (state.phase === 'Live' ? 'Live battle' : state.phase === 'Open' ? 'Entries open' : 'Practice open');
+  const currentPage = state.view === 'event-leaderboard' ? 'leaderboard' : state.view;
+  const pageLabel = navigation.find(([id]) => id === currentPage)?.[2] ?? 'Overview';
+  const profileName = state.profile?.displayName || state.profile?.name;
+  const initials = profileName?.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
 
   useEffect(() => {
     const open = () => { if (!document.querySelector('dialog[open]')) setOpen(true); };
@@ -39,24 +44,33 @@ export function Navbar({ state }: { state: DashboardState }) {
   }, []);
 
   return createPortal(<>
+    <LiveWire state={state} />
     <div className="shell header-inner">
-      <a className="brand" href="#arena" aria-label="NSEC Battleground home">
-        <span className="brand-icon" aria-hidden="true">N</span>
-        <span className="brand-wordmark"><span className="brand-name">NSEC Battleground</span><small>CSE • Season 04</small></span>
-      </a>
-      <nav className="header-nav" aria-label="Main navigation">
-        {navigation.map(([id, label]) => <a key={id} href={`#${id}`} aria-current={state.view === id ? 'page' : undefined}>{label}</a>)}
-      </nav>
+      <div className="workspace-rail">
+        <a className="brand" href="#arena" aria-label="NSEC Battleground home">
+          <span className="brand-icon"><Icon name="terminal" /></span>
+          <span className="brand-name">NSEC Battleground<small>Programming arena</small></span>
+        </a>
+        <p className="workspace-rail-label">Workspace</p>
+        <nav className="header-nav" aria-label="Main navigation">
+          {navigation.map(([id, icon, label]) => <a key={id} href={`#${id}`} data-nav={id}
+            aria-current={currentPage === id ? 'page' : undefined}>
+            <Icon name={icon} />{label}
+          </a>)}
+        </nav>
+      </div>
+      <div className="workspace-crumb" aria-hidden="true">Workspace <Icon name="chevron-right" /> <strong>{pageLabel}</strong></div>
       <button id="header-search" type="button" aria-haspopup="dialog" aria-expanded={isOpen} aria-keyshortcuts="Control+K Meta+K"
-        onClick={() => setOpen(true)}>
+        aria-label="Open command palette" onClick={() => setOpen(true)}>
         <Icon name="search" /><span>Search problems or actions…</span><kbd aria-hidden="true">{searchKey}</kbd>
       </button>
       <div id="session-badge" className={`session-badge${state.active ? ' active' : ''}${seconds != null && seconds < 300 ? ' overtime' : ''}`}>
         <span className="status-dot" /><span>{badge}</span>
       </div>
-      <button id="header-entry" className="button secondary" type="button" data-action="arena-entry">{state.active ? 'Resume Battle' : 'Featured Battle'}</button>
+      <button id="header-entry" className="button primary" type="button" data-action="arena-entry">{state.active ? 'Resume Battle' : 'Featured Battle'}</button>
       <button className="menu-icon-button" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu" aria-haspopup="dialog" aria-expanded="false" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        <span className="avatar" aria-hidden="true">{state.profile?.photo
+          ? <img src={state.profile.photo} alt="" /> : initials || <Icon name="terminal" />}</span>
       </button>
     </div>
     {isOpen && <Suspense fallback={null}><CommandPalette problems={state.searchProblems} close={() => setOpen(false)} /></Suspense>}

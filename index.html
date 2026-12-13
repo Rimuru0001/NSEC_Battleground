@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-default-theme="dark">
+<html lang="en" data-default-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0c0e12">
+  <meta name="theme-color" content="#ffffff">
   <meta name="description" content="Solve algorithmic challenges and compete in timed programming contests at NSEC Battleground.">
   <title>NSEC Battleground — Competitive Programming Arena</title>
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
@@ -11,13 +11,17 @@
   <link rel="preload" href="./assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./arena.css">
+  <link rel="stylesheet" href="./workspace.css">
   <script type="module" src="./src/main.tsx"></script>
 </head>
-<body>
+<body class="arena-page">
   <svg class="svg-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
     <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
     <symbol id="code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-16-4 20"/></symbol>
+    <symbol id="rankings" viewBox="0 0 24 24"><path d="M3 21h18M5 21v-7h4v7m0 0V4h6v17m0 0V10h4v11"/></symbol>
+    <symbol id="arrow-up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
     <symbol id="trophy" viewBox="0 0 24 24"><path d="M8 21h8m-4-4v4M7 4h10v7a5 5 0 0 1-10 0V4Zm0 2H3v2a4 4 0 0 0 4 4m10-6h4v2a4 4 0 0 1-4 4"/></symbol>
     <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></symbol>
@@ -45,7 +49,8 @@
         </button>
       </div>
       <nav class="menu-links" aria-label="Arena menu">
-        <a href="#arena" data-nav="arena" aria-current="page"><svg aria-hidden="true"><use href="#grid"/></svg>Arenas</a>
+        <a href="#arena" data-nav="arena" aria-current="page"><svg aria-hidden="true"><use href="#grid"/></svg>Overview</a>
+        <a href="#upcoming-competitions" data-nav="upcoming-competitions"><svg aria-hidden="true"><use href="#calendar"/></svg>Contests</a>
         <a href="#problems" data-nav="problems"><svg aria-hidden="true"><use href="#code"/></svg>Practice</a>
         <a href="#leaderboard" data-nav="leaderboard"><svg aria-hidden="true"><use href="#trophy"/></svg>Leaderboard</a>
         <a href="#event-leaderboard" data-nav="event-leaderboard"><svg aria-hidden="true"><use href="#flag"/></svg>Event Rankings</a>
@@ -74,9 +79,13 @@
     <p id="arena-message" class="shell notice" role="status" hidden></p>
     <section id="arena-view" class="view" aria-label="Arena"></section>
     <section id="problem-view" class="shell view" hidden aria-labelledby="problems-heading">
+      <div class="workspace-page-banner practice-banner">
+        <h1>Practice</h1>
+        <p>Build your skills one problem at a time.</p>
+      </div>
       <div class="arena-grid">
         <div class="problem-section">
-          <div class="section-heading problem-section-heading"><h2 id="problems-heading">Problems</h2>
+          <div class="section-heading problem-section-heading"><h2><span class="workspace-heading-icon" aria-hidden="true"><svg aria-hidden="true"><use href="#code"/></svg></span><span id="problems-heading">Problems</span></h2>
             <button id="open-contest-workspace" class="button secondary" type="button" data-action="contest" hidden>Resume Contest</button>
           </div>
           <div class="problem-card">
@@ -105,6 +114,7 @@
                   <button data-filter="easy" aria-pressed="false">Easy</button>
                   <button data-filter="medium" aria-pressed="false">Medium</button>
                   <button data-filter="hard" aria-pressed="false">Hard</button>
+                  <button data-filter="solved" aria-pressed="false">Solved</button>
                 </div>
                 <label class="search"><svg><use href="#search"/></svg><input id="problem-search" type="search" placeholder="Search problems" aria-label="Search problems"></label>
               </div>
@@ -148,29 +158,34 @@
           <select id="standings-picker" class="catalog-select"></select>
         </div>
       </div>
-      <nav class="standings-nav" aria-label="Leaderboard type">
-        <a href="#leaderboard" class="button secondary" id="practice-standings-tab">Practice</a>
-        <a href="#event-leaderboard" class="button secondary" id="event-standings-tab">Events</a>
-      </nav>
-      <div class="leaderboard-card table-scroll">
-        <table class="leaderboard-table">
-          <thead><tr><th scope="col">Rank</th><th scope="col">Competitor</th><th scope="col">Stream</th><th scope="col">Year of study</th><th scope="col">Solved</th><th scope="col">Score</th></tr></thead>
-          <tbody id="leaderboard-rows"></tbody>
-        </table>
+      <div class="rankings-panel">
+        <h2 class="rankings-panel-title"><span class="workspace-heading-icon" aria-hidden="true"><svg aria-hidden="true"><use href="#rankings"/></svg></span><span id="rankings-panel-label">Campus rankings</span></h2>
+        <nav class="standings-nav" aria-label="Leaderboard type">
+          <a href="#leaderboard" class="button secondary" id="practice-standings-tab">Practice</a>
+          <a href="#event-leaderboard" class="button secondary" id="event-standings-tab">Events</a>
+        </nav>
+        <div class="leaderboard-card table-scroll" role="region" aria-labelledby="leaderboard-heading" tabindex="0">
+          <table class="leaderboard-table">
+            <thead><tr><th scope="col">Rank</th><th scope="col">Competitor</th><th scope="col">Stream</th><th scope="col">Year of study</th><th scope="col">Solved</th><th scope="col">Score</th></tr></thead>
+            <tbody id="leaderboard-rows"></tbody>
+          </table>
+        </div>
       </div>
     </section>
     <section id="workspace-view" class="shell view standalone" hidden aria-label="Challenge workspace"></section>
     <section id="results-view" class="shell view standalone" hidden aria-labelledby="results-heading"></section>
     <noscript><p class="shell notice">Enable JavaScript to browse problems and participate in the contest.</p></noscript>
   </main>
-  <footer id="club" class="footer" tabindex="-1">
+  <footer id="club" class="footer arena-footer" tabindex="-1">
     <div class="shell footer-inner">
-      <p><a href="#arena" class="footer-brand">NSEC Battleground</a> • Netaji Subhash Engineering College • Kolkata</p>
-      <div class="footer-links">
-        <button class="dashboard-link" data-action="rules" type="button" disabled>Contest Rules</button>
-        <a href="#leaderboard">Rankings</a>
+      <p><a href="#arena" class="brand"><span class="brand-icon"><svg aria-hidden="true"><use href="#terminal"/></svg></span>NSEC Battleground</a></p>
+      <nav class="footer-links" aria-label="Battleground links">
+        <a href="#upcoming-competitions">Contests</a>
+        <a href="#problems">Practice</a>
+        <a href="#event-leaderboard">Event rankings</a>
+        <button class="dashboard-link" data-action="rules" type="button" disabled>Contest rules</button>
         <span>Created by <strong>Rimuru</strong></span>
-      </div>
+      </nav>
     </div>
   </footer>
   <dialog id="arena-dialog" aria-labelledby="dialog-title"></dialog>

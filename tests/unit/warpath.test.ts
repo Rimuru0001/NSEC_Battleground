@@ -9,7 +9,9 @@ describe('Warpath', () => {
     const activity = warpath(localDate(11), ['2026-12-08', '2026-12-09', '2026-12-10'],
       [localDate(8).valueOf(), localDate(12).valueOf()]);
     expect(activity.streak).toBe(3);
-    expect(activity.week.filter(day => day.practiced)).toHaveLength(3);
+    expect(activity.history).toHaveLength(49);
+    expect(activity.history.at(-1)?.key).toBe('2026-12-11');
+    expect(activity.history.filter(day => day.practiced)).toHaveLength(3);
     expect(activity.milestones.filter(badge => badge.earned).map(badge => badge.days)).toEqual([3]);
   });
 

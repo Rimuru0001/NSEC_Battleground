@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { DashboardState, Rank, Rankings } from './state';
-import { CardHeading, formatNumber, Icon, Skeleton, SkeletonList, Stat } from './ui';
+import { CardHeading, formatNumber, Icon, Skeleton, SkeletonList } from './ui';
 
 function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
@@ -86,7 +86,7 @@ function StandingsTable({ ranks, event }: { ranks: Rankings; event: boolean }) {
     return <tr><td colSpan={6} className="empty"><Empty status={ranks.status}>{empty}</Empty></td></tr>;
   }
   return rows.map(row => <tr key={row.key} className={row.person.personal ? 'personal' : undefined} data-rank-moved={row.moved !== 0 ? row.moved : undefined}>
-    <td><Position row={row} /></td>
+    <td><span className="table-rank"><Position row={row} /></span></td>
     <td><span className="rank-profile"><Avatar name={row.person.name} photo={row.person.photo} /><RankedName person={row.person} /></span></td>
     <td>{row.person.stream || '—'}</td><td>{row.person.yearOfStudy ?? '—'}</td>
     <td>{row.person.solved}{event && row.person.totalProblems != null ? ` / ${row.person.totalProblems}` : ''}</td>
@@ -106,7 +106,9 @@ export const Leaderboard = memo(function Leaderboard({ ranks, featuredRanks, tab
   const table = document.querySelector('#leaderboard-rows');
   return <>
     <section className="dashboard-card season-standings" aria-labelledby="season-standings-heading">
-      <CardHeading id="season-standings-heading" title="Practice Leaderboard" icon="trophy" />
+      <CardHeading id="season-standings-heading" title="Practice Leaderboard">
+        <a className="dashboard-link accent-link" href="#leaderboard">Full rankings</a>
+      </CardHeading>
       <ol id="season-standings-rows" className="season-ranks" aria-busy={busy}>
         {busy ? <SkeletonList /> : rows.length ? rows.slice(0, 5).map(row => <li key={row.key}
           className={`season-rank${row.person.personal ? ' personal' : ''}`} data-rank-moved={row.moved !== 0 ? row.moved : undefined}>
@@ -121,14 +123,9 @@ export const Leaderboard = memo(function Leaderboard({ ranks, featuredRanks, tab
           <p><strong>Your rank · #{formatNumber.format(personal.rank)}</strong>
             <small>{formatNumber.format(personal.person.score)} pts · {personal.person.solved} solved</small></p>
         </>}</div>
-      <a className="button secondary" href="#leaderboard">Full Rankings</a>
     </section>
     {sidebar && createPortal(<RankPreview ranks={contestProblems ? featuredRanks : ranks}
       empty={contestProblems ? 'No participants yet.' : 'No practice rankings yet.'} />, sidebar)}
     {table && createPortal(<StandingsTable ranks={tableRanks} event={eventBoard} />, table)}
   </>;
 });
-
-export function CompetitorStat({ ranks }: Pick<DashboardState, 'ranks'>) {
-  return <Stat id="arena-competitors" label="Ranked competitors" status={ranks.status} value={ranks.rows.length} />;
-}

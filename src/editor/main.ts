@@ -49,12 +49,14 @@ function signal(name: string) {
 function setTheme(theme: string) {
   document.documentElement.dataset.theme = theme;
   const styles = getComputedStyle(document.documentElement);
+  const background = styles.getPropertyValue('--surface-inset').trim();
   editor.defineTheme('arena', {
     base: theme === 'dark' ? 'vs-dark' : 'vs',
     inherit: true,
     rules: [],
     colors: {
-      'editor.background': styles.getPropertyValue('--surface-inset').trim(),
+      // Monaco expects six-digit token colors, including after CSS minification.
+      'editor.background': background.replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3'),
       'editor.foreground': styles.getPropertyValue('--text').trim(),
       'editorLineNumber.foreground': styles.getPropertyValue('--dim').trim(),
       'editor.lineHighlightBackground': styles.getPropertyValue('--surface-raised').trim()

@@ -1,13 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-default-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f7f6">
+  <meta name="theme-color" content="#ffffff">
   <title>Sign in · NSEC Battleground</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/arena.css">
   <link rel="stylesheet" href="/login.css">
   <script type="module" src="/js/menu.js"></script>
   <script type="module" src="/js/login.js"></script>
@@ -15,13 +16,13 @@
 <body class="sign-in-page">
   <header class="header">
     <div class="shell header-inner">
-      <button class="menu-icon-button" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu" aria-haspopup="dialog" aria-expanded="false" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
       <a class="brand" href="/">
         <span class="brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg></span>
         <span class="brand-name">NSEC Battleground</span>
       </a>
+      <button class="menu-icon-button" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu" aria-haspopup="dialog" aria-expanded="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
     </div>
   </header>
   <dialog id="site-menu" class="site-menu" aria-labelledby="menu-title">
@@ -42,12 +43,14 @@
     </div>
   </dialog>
   <main class="sign-in-shell">
-    <section class="shell sign-in-card" aria-labelledby="sign-in-heading">
-      <div class="sign-in-art" aria-hidden="true">
-        <div class="sign-in-glyph"><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg></div>
+    <section class="shell sign-in-panel" aria-labelledby="welcome-heading">
+      <div class="sign-in-intro">
+        <span class="arena-hero-label">NSEC CSE Programming Arena</span>
+        <h1 id="welcome-heading">Compete. Learn.<br><span>Get better.</span></h1>
+        <p>Join timed contests, solve programming problems, and track your progress at Netaji Subhash Engineering College.</p>
       </div>
       <div class="sign-in-content">
-        <h1 id="sign-in-heading">Sign in to the arena</h1>
+        <h2 id="sign-in-heading">Sign in to the arena</h2>
         <p id="sign-in-description">Use your Google account to enter the arena, join contests, and access your submissions.</p>
         <a id="google-link" class="button google-button" href="/api/auth/google" hidden>
           <img src="/assets/google-g.svg" width="20" height="20" alt="">
