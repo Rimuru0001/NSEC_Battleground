@@ -2,6 +2,7 @@ import { localDay } from '../../js/practice-days.js';
 
 const milestoneDays = [3, 7, 14, 30];
 const activityDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
 
 export function warpath(today: Date, activeDays: string[], legacyDates: number[]) {
   const todayKey = localDay(today);
@@ -26,5 +27,13 @@ export function warpath(today: Date, activeDays: string[], legacyDates: number[]
     const key = localDay(date);
     return { key, name: activityDate.format(date), practiced: days.has(key) };
   });
-  return { history, streak, longest, milestones: milestoneDays.map(days => ({ days, earned: longest >= days })) };
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - (today.getDay() + 6) % 7);
+  const week = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + index);
+    const key = localDay(date);
+    return { key, name: weekday.format(date), practiced: days.has(key) };
+  });
+  return { history, week, streak, longest, milestones: milestoneDays.map(days => ({ days, earned: longest >= days })) };
 }

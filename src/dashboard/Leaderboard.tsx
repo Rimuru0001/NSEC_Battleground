@@ -1,11 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { DashboardState, Rank, Rankings } from './state';
-import { CardHeading, formatNumber, Icon, Skeleton, SkeletonList } from './ui';
-
-function initials(name: string) {
-  return name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
-}
+import { Avatar, CardHeading, formatNumber, Icon, Skeleton, SkeletonList, Stat } from './ui';
 
 export function rankKeys(rows: Rank[]) {
   const names = new Map<string, number>();
@@ -39,21 +35,14 @@ function usePositions(eventId: string | undefined, rows: Rank[]) {
 
 type Row = ReturnType<typeof usePositions>[number];
 
-function Position({ row, padded }: { row: Row; padded?: boolean }) {
-  return <>
-    {padded ? String(row.rank).padStart(2, '0') : row.rank}
+function Position({ row }: { row: Row }) {
+  return <span className="rank-number">
+    <span className={row.rank <= 3 ? 'medal' : undefined} data-place={row.rank}>{row.rank}</span>
     {row.moved !== 0 && <span className={`rank-change ${row.moved > 0 ? 'rank-up' : 'rank-down'}`}
       aria-label={`Moved ${row.moved > 0 ? 'up' : 'down'} ${Math.abs(row.moved)}`}>
       {row.moved > 0 ? '↑' : '↓'}
     </span>}
-  </>;
-}
-
-function Avatar({ name, photo }: Pick<Rank, 'name' | 'photo'>) {
-  const [failedPhoto, setFailedPhoto] = useState<string>();
-  return <span className="avatar" aria-hidden="true">{photo && photo !== failedPhoto
-    ? <img src={photo} alt="" loading="lazy" onError={() => setFailedPhoto(photo)} />
-    : initials(name)}</span>;
+  </span>;
 }
 
 function RankedName({ person, children }: { person: Rank; children?: ReactNode }) {
@@ -66,14 +55,24 @@ function Empty({ status, children }: { status: Rankings['status']; children: Rea
   return <div className="standings-empty"><Icon name="trophy" /><p>{message}</p></div>;
 }
 
-export function RankPreview({ ranks, empty }: { ranks: Rankings; empty: string }) {
+function RankPreview({ ranks, empty, practice = false, limit = 3 }: {
+  ranks: Rankings; empty: string; practice?: boolean; limit?: number;
+}) {
   const rows = usePositions(ranks.eventId, ranks.rows);
-  return ranks.status === 'loading' ? <SkeletonList /> : rows.length ? rows.slice(0, 3).map(row => <li key={row.key}>
-    <span className={`rank-number${row.rank === 1 ? ' first' : ''}`}><Position row={row} padded /></span>
+  const personal = rows.find(row => row.person.personal);
+  if (ranks.status === 'loading') return <SkeletonList length={limit} />;
+  if (!rows.length) return <li className="empty-standings"><Empty status={ranks.status}>{empty}</Empty></li>;
+  const leaders = rows.slice(0, limit);
+  if (personal && personal.rank > limit) leaders.push(personal);
+  return leaders.map(row => <li key={row.key} className={practice ? 'season-rank' : undefined}
+    data-personal={row.person.personal || undefined} data-rank-moved={row.moved || undefined}>
+    <Position row={row} />
     <Avatar name={row.person.name} photo={row.person.photo} />
-    <RankedName person={row.person} />
-    <span className="rank-score" aria-label={`${row.person.score} points`}>{formatNumber.format(row.person.score)}</span>
-  </li>) : <li className="empty-standings"><Empty status={ranks.status}>{empty}</Empty></li>;
+    <RankedName person={row.person}>
+      {!row.person.displayName && <small>{row.person.solved} solved</small>}
+    </RankedName>
+    <span className="rank-score" aria-label={`${row.person.score} points`}>{formatNumber.format(row.person.score)} <small>pts</small></span>
+  </li>);
 }
 
 function StandingsTable({ ranks, event }: { ranks: Rankings; event: boolean }) {
@@ -86,7 +85,7 @@ function StandingsTable({ ranks, event }: { ranks: Rankings; event: boolean }) {
     return <tr><td colSpan={6} className="empty"><Empty status={ranks.status}>{empty}</Empty></td></tr>;
   }
   return rows.map(row => <tr key={row.key} className={row.person.personal ? 'personal' : undefined} data-rank-moved={row.moved !== 0 ? row.moved : undefined}>
-    <td><span className="table-rank"><Position row={row} /></span></td>
+    <td><Position row={row} /></td>
     <td><span className="rank-profile"><Avatar name={row.person.name} photo={row.person.photo} /><RankedName person={row.person} /></span></td>
     <td>{row.person.stream || '—'}</td><td>{row.person.yearOfStudy ?? '—'}</td>
     <td>{row.person.solved}{event && row.person.totalProblems != null ? ` / ${row.person.totalProblems}` : ''}</td>
@@ -99,33 +98,38 @@ type LeaderboardProps = Pick<DashboardState, 'ranks' | 'featuredRanks' | 'tableR
 };
 
 export const Leaderboard = memo(function Leaderboard({ ranks, featuredRanks, tableRanks, contestProblems, eventBoard }: LeaderboardProps) {
-  const rows = usePositions(ranks.eventId, ranks.rows);
-  const personal = rows.find(row => row.person.personal);
-  const busy = ranks.status === 'loading';
+  const [mode, setMode] = useState('practice');
+  const event = mode === 'event';
   const sidebar = document.querySelector('#rank-preview');
   const table = document.querySelector('#leaderboard-rows');
   return <>
-    <section className="dashboard-card season-standings" aria-labelledby="season-standings-heading">
-      <CardHeading id="season-standings-heading" title="Practice Leaderboard">
-        <a className="dashboard-link accent-link" href="#leaderboard">Full rankings</a>
+    <section className="season-standings" aria-labelledby="season-standings-heading">
+      <CardHeading id="season-standings-heading" title="Leaderboard">
+        <select aria-label="Leaderboard preview" className="catalog-select" value={mode} onChange={e => setMode(e.target.value)}>
+          <option value="practice">Practice</option>
+          <option value="event">Contest</option>
+        </select>
       </CardHeading>
-      <ol id="season-standings-rows" className="season-ranks" aria-busy={busy}>
-        {busy ? <SkeletonList /> : rows.length ? rows.slice(0, 5).map(row => <li key={row.key}
-          className={`season-rank${row.person.personal ? ' personal' : ''}`} data-rank-moved={row.moved !== 0 ? row.moved : undefined}>
-          <span className="season-rank-number"><Position row={row} padded /></span>
-          <Avatar name={row.person.name} photo={row.person.photo} />
-          <RankedName person={row.person}><small>{row.person.solved} solved</small></RankedName>
-          <strong className="season-score" aria-label={`${row.person.score} points`}>{formatNumber.format(row.person.score)}</strong>
-        </li>) : <li className="dashboard-empty"><Empty status={ranks.status}>No practice rankings yet.</Empty></li>}
-      </ol>
-      <div id="season-personal" className="season-personal" hidden={!personal}>{personal &&
-        <><span className="personal-avatar" aria-hidden="true"><Icon name="trophy" /></span>
-          <p><strong>Your rank · #{formatNumber.format(personal.rank)}</strong>
-            <small>{formatNumber.format(personal.person.score)} pts · {personal.person.solved} solved</small></p>
-        </>}</div>
+      <div className="dashboard-card">
+        <ol id="season-standings-rows" className="rank-list" hidden={event} aria-label="Practice leaderboard" aria-busy={ranks.status === 'loading'}>
+          <RankPreview ranks={ranks} empty="No practice rankings yet." practice limit={5} />
+        </ol>
+        <div className="featured-standings" hidden={!event}>
+          <ol className="rank-list" aria-label="Event standings" aria-busy={featuredRanks.status === 'loading'}>
+            <RankPreview ranks={featuredRanks} empty={featuredRanks.eventId ? 'No participants yet.' : 'No event selected.'} limit={5} />
+          </ol>
+        </div>
+        <a className="standings-link" href={event ? '#event-leaderboard' : '#leaderboard'} data-event-standings={event || undefined}>
+          Full rankings <Icon name="arrow-right" />
+        </a>
+      </div>
     </section>
     {sidebar && createPortal(<RankPreview ranks={contestProblems ? featuredRanks : ranks}
       empty={contestProblems ? 'No participants yet.' : 'No practice rankings yet.'} />, sidebar)}
     {table && createPortal(<StandingsTable ranks={tableRanks} event={eventBoard} />, table)}
   </>;
 });
+
+export function CompetitorStat({ ranks }: Pick<DashboardState, 'ranks'>) {
+  return <Stat id="arena-competitors" label="Ranked competitors" status={ranks.status} value={ranks.rows.length} />;
+}

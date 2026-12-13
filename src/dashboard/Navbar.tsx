@@ -1,17 +1,14 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DashboardState } from './state';
-import { Icon } from './ui';
-import { LiveWire } from './Dashboard';
+import { Avatar, Icon } from './ui';
 
 const CommandPalette = lazy(() => import('./CommandPalette'));
 
 const navigation = [
-  ['arena', 'grid', 'Overview'],
-  ['problems', 'code', 'Practice'],
-  ['upcoming-competitions', 'trophy', 'Contests'],
-  ['leaderboard', 'rankings', 'Leaderboard'],
-  ['club', 'flag', 'Club']
+  ['arena', 'Arena', 'grid'],
+  ['problems', 'Practice', 'code'],
+  ['leaderboard', 'Leaderboard', 'trophy']
 ];
 
 export function Navbar({ state }: { state: DashboardState }) {
@@ -19,11 +16,7 @@ export function Navbar({ state }: { state: DashboardState }) {
   const searchKey = /Mac|iPad|iPhone/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   const seconds = state.remaining;
   const remaining = seconds == null ? '' : `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} remaining`;
-  const badge = remaining || (state.phase === 'Live' ? 'Live battle' : state.phase === 'Open' ? 'Entries open' : 'Practice open');
-  const currentPage = state.view === 'event-leaderboard' ? 'leaderboard' : state.view;
-  const pageLabel = navigation.find(([id]) => id === currentPage)?.[2] ?? 'Overview';
-  const profileName = state.profile?.displayName || state.profile?.name;
-  const initials = profileName?.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
+  const current = state.view === 'event-leaderboard' ? 'leaderboard' : state.view;
 
   useEffect(() => {
     const open = () => { if (!document.querySelector('dialog[open]')) setOpen(true); };
@@ -44,35 +37,35 @@ export function Navbar({ state }: { state: DashboardState }) {
   }, []);
 
   return createPortal(<>
-    <LiveWire state={state} />
     <div className="shell header-inner">
-      <div className="workspace-rail">
-        <a className="brand" href="#arena" aria-label="NSEC Battleground home">
-          <span className="brand-icon"><Icon name="terminal" /></span>
-          <span className="brand-name">NSEC Battleground<small>Programming arena</small></span>
-        </a>
-        <p className="workspace-rail-label">Workspace</p>
-        <nav className="header-nav" aria-label="Main navigation">
-          {navigation.map(([id, icon, label]) => <a key={id} href={`#${id}`} data-nav={id}
-            aria-current={currentPage === id ? 'page' : undefined}>
-            <Icon name={icon} />{label}
-          </a>)}
-        </nav>
-      </div>
-      <div className="workspace-crumb" aria-hidden="true">Workspace <Icon name="chevron-right" /> <strong>{pageLabel}</strong></div>
-      <button id="header-search" type="button" aria-haspopup="dialog" aria-expanded={isOpen} aria-keyshortcuts="Control+K Meta+K"
-        aria-label="Open command palette" onClick={() => setOpen(true)}>
-        <Icon name="search" /><span>Search problems or actions…</span><kbd aria-hidden="true">{searchKey}</kbd>
+      <a className="brand" href="#arena" aria-label="NSEC Battleground home">
+        <img src="/assets/favicon.svg" width="36" height="36" alt="" />
+        <span><b>NSEC</b> Battleground</span>
+      </a>
+      <nav className="header-nav" aria-label="Main navigation">
+        {navigation.map(([id, label, icon]) => <a key={id} href={`#${id}`} aria-current={current === id ? 'page' : undefined}>
+          <Icon name={icon} />{label}
+        </a>)}
+        <button type="button" data-action="calendar" aria-haspopup="dialog"><Icon name="calendar" />Calendar</button>
+      </nav>
+      <button id="header-search" type="button" aria-label="Open command palette" aria-haspopup="dialog"
+        aria-expanded={isOpen} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
+        <Icon name="search" /><span>Search arena…</span><kbd aria-hidden="true">{searchKey}</kbd>
       </button>
-      <div id="session-badge" className={`session-badge${state.active ? ' active' : ''}${seconds != null && seconds < 300 ? ' overtime' : ''}`}>
-        <span className="status-dot" /><span>{badge}</span>
-      </div>
-      <button id="header-entry" className="button primary" type="button" data-action="arena-entry">{state.active ? 'Resume Battle' : 'Featured Battle'}</button>
-      <button className="menu-icon-button" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu" aria-haspopup="dialog" aria-expanded="false" hidden>
-        <span className="avatar" aria-hidden="true">{state.profile?.photo
-          ? <img src={state.profile.photo} alt="" /> : initials || <Icon name="terminal" />}</span>
+      {state.active && <button id="header-entry" className={`button session-badge${seconds != null && seconds < 300 ? ' overtime' : ''}`}
+        type="button" data-action="arena-entry" title="Resume Battle">
+        <Icon name="timer" /><span id="session-badge">{remaining}</span><Icon name="arrow-right" />
+      </button>}
+      <button className="theme-toggle theme-shortcut" type="button" aria-label="Switch color theme" title="Switch color theme"
+        onClick={() => document.querySelector<HTMLButtonElement>('[data-theme-toggle]')?.click()}>
+        <span className="theme-moon"><Icon name="moon" /></span>
+        <span className="theme-sun"><Icon name="sun" /></span>
+      </button>
+      <button className="account-trigger" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu"
+        aria-haspopup="dialog" aria-expanded="false" hidden>
+        {state.profile ? <><Avatar name={state.profile.displayName || state.profile.name} photo={state.profile.photo} /><Icon name="chevron-down" /></> : <Icon name="menu" />}
       </button>
     </div>
-    {isOpen && <Suspense fallback={null}><CommandPalette problems={state.searchProblems} close={() => setOpen(false)} /></Suspense>}
+    {isOpen && <Suspense fallback={null}><CommandPalette problems={state.searchProblems} events={state.active ? [] : state.events} close={() => setOpen(false)} /></Suspense>}
   </>, document.querySelector('#arena-header')!);
 }

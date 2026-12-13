@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 112" fill="none">
+  <defs>
+    <linearGradient id="left" x1="0" y1=".9" x2=".88" y2=".14">
+      <stop stop-color="#009ca7"/><stop offset=".53" stop-color="#10cfb2"/><stop offset="1" stop-color="#8efbea"/>
+    </linearGradient>
+    <linearGradient id="right" x1=".1" y1=".2" x2="1" y2="1">
+      <stop stop-color="#006e89"/><stop offset=".65" stop-color="#029f9a"/><stop offset="1" stop-color="#2cebc8"/>
+    </linearGradient>
+    <linearGradient id="top" x1=".1" y1=".1" x2=".82" y2=".7">
+      <stop stop-color="#c5fff3"/><stop offset="1" stop-color="#36e6c6"/>
+    </linearGradient>
+    <g id="block" stroke-linejoin="round">
+      <path d="m-23 0 23 12 23-12v25L0 37l-23-12z" fill="url(#right)"/>
+      <path d="M0 12v25l-23-12V0z" fill="url(#left)"/>
+      <path d="M-23 0 0-12 23 0 0 12z" fill="url(#top)" stroke="#8efbea" stroke-width=".8"/>
+    </g>
+  </defs>
+  <g transform="rotate(11 65 55)">
+    <use href="#block" x="65" y="43"/>
+    <use href="#block" x="39" y="58"/>
+    <use href="#block" x="91" y="58"/>
+    <use href="#block" x="65" y="22"/>
+    <path d="m44 22 21 11 21-11" stroke="#ddfff6" stroke-width=".8"/>
+  </g>
+</svg>

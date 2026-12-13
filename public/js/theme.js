@@ -18,7 +18,7 @@
       : defaultTheme || (system.matches ? 'dark' : 'light');
     root.dataset.theme = theme;
     const themeColor = document.querySelector('meta[name="theme-color"]');
-    if (themeColor) themeColor.content = theme === 'dark' ? '#181715' : defaultTheme === 'light' ? '#ffffff' : '#f5f7f6';
+    if (themeColor) themeColor.content = theme === 'dark' ? '#0d0f19' : '#f7f8fc';
     if (toggle) {
       const label = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
       toggle.querySelector('[data-theme-label]').textContent = label;

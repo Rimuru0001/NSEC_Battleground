@@ -666,7 +666,7 @@ function openDialog(type, heading, body, buttons) {
   if (menu.open) menu.close();
   dialog.dataset.type = type;
   dialog.innerHTML = `
-    <span class="section-icon">${icon(type === 'rules' || type === 'warning' ? 'shield' : 'flag')}</span>
+    <span class="section-icon">${icon(type === 'calendar' ? 'calendar' : type === 'rules' || type === 'warning' ? 'shield' : 'flag')}</span>
     <h2 id="dialog-title">${heading}</h2>${body}<div class="dialog-actions">${buttons}</div>
   `;
   if (!dialog.open) dialog.showModal();
@@ -955,7 +955,11 @@ document.addEventListener('click', event => {
       break;
     case 'calendar': {
       const upcoming = upcomingBattles();
-      const list = upcoming.map(event => `<li><strong>${html(event.title)}</strong><span>${html(battleDate.format(event.startsAt))} • ${event.durationMinutes} min</span></li>`);
+      const list = upcoming.map(event => {
+        const description = `<strong>${html(event.title)}</strong><span>${html(battleDate.format(event.startsAt))} · ${event.durationMinutes} min</span>`;
+        return isActive() ? `<li>${description}</li>`
+          : `<li><button type="button" data-action="select-battle" data-event="${html(event.id)}">${description}${icon('arrow-up-right')}</button></li>`;
+      });
       const empty = catalogStatus === 'loading' ? 'Loading the battle schedule…'
         : catalogStatus === 'error' ? 'Could not load the battle schedule.' : 'No upcoming battles are scheduled.';
       openDialog('calendar', 'Battle Calendar', list.length ? `<ul class="battle-calendar">${list.join('')}</ul>` : `<p>${empty}</p>`, dismiss);
@@ -968,10 +972,8 @@ document.addEventListener('click', event => {
       }
       break;
     case 'select-battle':
-      void selectPublishedEvent(button.dataset.event).then(() => {
-        if (window.location.hash !== '#featured-battle') navigate('#featured-battle');
-        else find('#featured-battle').scrollIntoView({ block: 'start' });
-      });
+      if (dialog.open) closeDialog();
+      arenaActions.openEvent(button.dataset.event);
       break;
     case 'arena-entry': {
       if (isActive()) resume();
@@ -1126,7 +1128,7 @@ window.addEventListener('hashchange', () => {
 });
 
 async function selectPublishedEvent(nextId) {
-  if (isActive() || !catalog.events.some(event => event.id === nextId)) return;
+  if (isActive() || !catalog.events.some(event => event.id === nextId)) return false;
   eventId = nextId;
   const url = new URL(window.location.href);
   url.searchParams.set('event', eventId);
@@ -1138,10 +1140,20 @@ async function selectPublishedEvent(nextId) {
   if (await selectEvent(eventId)) {
     void renderRoute();
     void judgeFinalDrafts();
+    return true;
   }
+  return false;
 }
 
 arenaActions.selectEvent = nextId => { void selectPublishedEvent(nextId); };
+arenaActions.openEvent = async nextId => {
+  if (!await selectPublishedEvent(nextId)) return;
+  if (window.location.hash !== '#featured-battle') navigate('#featured-battle');
+  else {
+    find('#featured-battle').scrollIntoView({ block: 'start' });
+    find('#featured-battle').focus({ preventScroll: true });
+  }
+};
 standingsPicker.addEventListener('change', () => {
   setStandingsEvent(standingsPicker.value);
   syncLiveRankings();

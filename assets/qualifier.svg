@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 112" fill="none">
+  <defs>
+    <linearGradient id="edge">
+      <stop stop-color="#a1a1ff"/><stop offset=".08" stop-color="#746ffa"/>
+      <stop offset=".45" stop-color="#4a3deb"/><stop offset=".5" stop-color="#645bea"/>
+      <stop offset=".52" stop-color="#3423bd"/><stop offset=".9" stop-color="#5249ec"/><stop offset="1" stop-color="#ada5ff"/>
+    </linearGradient>
+    <linearGradient id="plane" x1="0" y1="0" x2=".88" y2="1">
+      <stop stop-color="#e4dfff"/><stop offset=".5" stop-color="#9886ff"/><stop offset="1" stop-color="#594af4"/>
+    </linearGradient>
+    <g id="sheet">
+      <path d="M16 31v9q0 3 5 5l36 18q7 3 14 0l36-18q5-2 5-5v-9L64 49z" fill="url(#edge)"/>
+      <path d="M57 7q7-3 14 0l36 18q10 5 0 10L71 53q-7 3-14 0L21 35q-10-5 0-10z" fill="url(#plane)" stroke="#c8c0ff" stroke-width="1.1"/>
+      <path d="m24 33 37-18q3-2 6 0l18 9-35 22z" fill="#fff" opacity=".13"/>
+    </g>
+  </defs>
+  <g transform="rotate(-9 64 56)">
+    <use href="#sheet" y="41"/>
+    <use href="#sheet" y="22"/>
+    <use href="#sheet" y="3"/>
+    <path d="m44 33 20-10 20 10-20 10z" fill="#4a3fe0" opacity=".8"/>
+    <path d="m46 34 18-9 18 9-18 9z" fill="#c6bdff" opacity=".85"/>
+  </g>
+</svg>

@@ -132,11 +132,10 @@ test('command palette supports keyboard navigation and theme switching at phone 
   await input.press('Enter');
   await expect(palette).toBeHidden();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(24, 23, 21)');
-  await expect(page.locator('#practice-preview')).toHaveCSS('background-color', 'rgb(36, 34, 31)');
-  await expect(page.getByRole('heading', { name: /Code\. Compete\. Level up/ })).toBeVisible();
-  await expect(page.locator('.overview-stats')).toBeVisible();
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#181715');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(13, 15, 25)');
+  await expect(page.locator('#practice-preview .dashboard-card')).toHaveCSS('background-color', 'rgb(22, 25, 38)');
+  await expect(page.getByRole('heading', { name: 'Your progress' })).toBeVisible();
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0d0f19');
   await page.keyboard.press('ControlOrMeta+K');
   await input.fill('sum arrays');
   await expect(palette.getByRole('option', { name: /Sum of numbers/ })).toBeVisible();
@@ -146,7 +145,7 @@ test('command palette supports keyboard navigation and theme switching at phone 
   const editor = page.frameLocator('iframe[title="Code editor"]').locator('.monaco-editor');
   await expect(editor).toBeVisible();
   await expect(page.frameLocator('iframe[title="Code editor"]').locator('.monaco-editor-background').first())
-    .toHaveCSS('background-color', 'rgb(27, 26, 23)');
+    .toHaveCSS('background-color', 'rgb(16, 20, 32)');
   await editor.click();
   await page.keyboard.press('ControlOrMeta+K');
   await expect(palette).toBeVisible();
@@ -165,7 +164,8 @@ test('contest tabs open upcoming details and archived standings', async ({ page 
   } }));
 
   await page.goto('/');
-  await page.locator('#arena').getByRole('link', { name: 'Explore Contests' }).click();
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await page.getByRole('link', { name: 'Contests', exact: true }).click();
   await expect(page.locator('#upcoming-competitions')).toBeFocused();
   await page.getByRole('button', { name: 'View calendar' }).click();
   const calendar = page.getByRole('dialog', { name: 'Battle Calendar' });
@@ -176,6 +176,10 @@ test('contest tabs open upcoming details and archived standings', async ({ page 
   await expect(page).toHaveURL(/event=winter-cup#featured-battle$/);
   await expect(page.locator('#featured-battle').getByRole('heading', { name: upcoming.title })).toBeVisible();
   await expect(page.getByRole('timer')).toBeVisible();
+  await page.getByRole('button', { name: 'Previous battle' }).click();
+  await expect(page.locator('#featured-battle').getByRole('heading', { name: event.title })).toBeVisible();
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await page.getByRole('link', { name: 'Contests', exact: true }).click();
   const schedule = page.locator('#upcoming-competitions');
   await schedule.getByRole('button', { name: 'Running' }).click();
   await expect(schedule.getByRole('heading', { name: event.title })).toBeVisible();
@@ -186,30 +190,31 @@ test('contest tabs open upcoming details and archived standings', async ({ page 
   await expect(page.getByLabel('Contest', { exact: true })).toHaveValue(archived.id);
 });
 
-test('both themes use the same sidebar and contest schedule layout', async ({ page }) => {
+test('switching themes keeps the desktop navigation and contest schedule in place', async ({ page }) => {
   await arena(page);
   await page.goto('/#upcoming-competitions');
   await expect(page.getByRole('heading', { name: 'Contests', exact: true })).toBeVisible();
   await expect(page.locator('#arena')).toBeHidden();
 
   const schedule = page.locator('#upcoming-competitions');
-  const sidebar = page.locator('.workspace-rail');
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' });
   const width = (await schedule.boundingBox())?.width;
-  await expect(sidebar).toHaveCSS('position', 'fixed');
+  await expect(navigation.getByRole('button', { name: 'Calendar' })).toBeVisible();
   await schedule.getByRole('button', { name: 'Running' }).click();
   await expect(schedule.getByRole('heading', { name: event.title })).toBeVisible();
-  await page.getByRole('button', { name: 'Open menu' }).click();
-  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
-  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Switch color theme' }).click();
 
   await expect(page).toHaveURL(/#upcoming-competitions$/);
-  await expect(sidebar).toHaveCSS('position', 'fixed');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(navigation.getByRole('button', { name: 'Calendar' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Contests', exact: true })).toBeVisible();
   await expect(page.locator('#arena')).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Contest schedule' })).toBeVisible();
   expect((await schedule.boundingBox())?.width).toBe(width);
   await expect(schedule.getByRole('heading', { name: event.title })).toBeVisible();
   await expect(schedule.getByRole('button', { name: 'Running' })).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 
 test('rank changes arrive over a WebSocket and update the Live Wire', async ({ page }) => {

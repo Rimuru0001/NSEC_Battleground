@@ -113,9 +113,11 @@ export function useDashboard() {
 }
 
 export const arenaActions: {
+  openEvent: (id: string) => void;
   selectEvent: (id: string) => void;
   searchArchive: (query: string) => void;
 } = {
+  openEvent: () => {},
   selectEvent: () => {},
   searchArchive: () => {}
 };

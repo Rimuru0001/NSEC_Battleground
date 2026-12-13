@@ -33,7 +33,7 @@ function pages(): Plugin {
     async closeBundle() {
       // The backend also imports language and challenge helpers from js/.
       const files = [
-        'admin.html', 'admin.css', 'login.html', 'login.css', 'styles.css', 'arena.css', 'tokens.css', 'assets',
+        'admin.html', 'admin.css', 'login.html', 'login.css', 'styles.css', 'tokens.css', 'assets',
         ...['admin', 'login', 'menu', 'ui', 'service', 'languages', 'event-problems', 'practice-days', 'codeforces-search'].map(name => 'js/' + name + '.js')
       ];
       await Promise.all(files.map(file => cp(resolve(root, file), resolve(output, file), { recursive: true, force: false })));
