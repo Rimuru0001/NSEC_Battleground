@@ -20,6 +20,7 @@ interface Attempt {
   endsAt: number;
   startedAt: number;
   tabSwitches: number;
+  warningsSeen?: number;
   version: number;
   drafts: Record<string, string>;
   draftVersions: Record<string, number>;
@@ -29,19 +30,19 @@ interface Attempt {
   reason?: string;
 }
 
-async function arena(page: Page, standings: Rank[] = [rank, other]) {
+async function arena(page: Page, standings: Rank[] = [rank, other], battle = event) {
   let attempt: Attempt | null = null;
   let dropDrafts = false;
   const judged: string[] = [];
   await page.routeWebSocket('**/api/standings-live?*', socket => {
-    socket.send(JSON.stringify({ eventId: event.id, rows: standings }));
+    socket.send(JSON.stringify({ eventId: battle.id, rows: standings }));
   });
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const body = request.postDataJSON();
     const serverTime = Date.now();
-    if (path === '/api/catalog') return route.fulfill({ json: { sets: [], events: [event], problems: [problem], serverTime } });
+    if (path === '/api/catalog') return route.fulfill({ json: { sets: [], events: [battle], problems: [problem], serverTime } });
     if (path === '/api/auth/session') return route.fulfill({ json: { user: { name: 'Test Student', role: 'student' } } });
     if (path === '/api/runner') return route.fulfill({ json: { languages: ['javascript'] } });
     if (path === '/api/leaderboard') {
@@ -51,7 +52,7 @@ async function arena(page: Page, standings: Rank[] = [rank, other]) {
     if (path === '/api/student/attempt') {
       if (body?.action === 'start') {
         attempt = {
-          id: 'sample-attempt', contestId: event.id, event: { ...event, name: event.title }, startedAt: serverTime,
+          id: 'sample-attempt', contestId: battle.id, event: { ...battle, name: battle.title }, startedAt: serverTime,
           finishedAt: null, endsAt: serverTime + 45 * 60_000, version: 1, problems: [problem],
           drafts: {}, draftVersions: {}, submissions: {}, accepted: {}, tabSwitches: 0
         };
@@ -77,6 +78,7 @@ async function arena(page: Page, standings: Rank[] = [rank, other]) {
           attempt.reason = body.reason;
         }
         if (action === 'switch') attempt.tabSwitches++;
+        if (action === 'ack') attempt.warningsSeen = body.warning;
         attempt.version++;
       }
       return route.fulfill({ json: { attempt, serverTime } });
@@ -325,6 +327,30 @@ test('rankings fall back to a read-only request when the WebSocket closes', asyn
   await page.goto('/');
   await expect(page.locator('.featured-standings .rank-list li').first()).toContainText('Ada Example');
   await expect.poll(() => reads, { timeout: 16_000 }).toBeGreaterThan(1);
+});
+
+test('reloading preserves contest warnings and a tab switch uses one warning', async ({ page }) => {
+  const { lastAttempt } = await arena(page, [], { ...event, tabSwitchRule: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Join Battle', exact: true }).click();
+  await page.getByRole('button', { name: 'Start Contest', exact: true }).click();
+  await expect(page.locator('#switch-usage')).toContainText('0 of 2');
+  await page.reload();
+  await expect(page.locator('#switch-usage')).toContainText('0 of 2');
+  expect(lastAttempt()?.tabSwitches).toBe(0);
+
+  // Background tabs stay visible in headless Chromium.
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const warning = page.getByRole('dialog', { name: 'Tab switch warning 1 of 2' });
+  await warning.getByRole('button', { name: 'Back to Contest' }).click();
+  await expect(warning).toBeHidden();
+  expect(lastAttempt()?.tabSwitches).toBe(1);
+  expect(lastAttempt()?.warningsSeen).toBe(1);
 });
 
 test('an unsynced contest draft survives leaving and practice stays accessible while the timer runs', async ({ page }) => {

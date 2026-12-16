@@ -41,6 +41,7 @@ let nextAttemptCheck = 0;
 let filter = 'all';
 let search = '';
 let wasHidden = document.hidden;
+let leavingPage = false;
 let pendingFinishNotice = false;
 let judgingFinalDrafts = false;
 let catalog = { events: [], archivedEvents: [], sets: [], problems: [] };
@@ -876,7 +877,9 @@ async function startContest() {
   const button = dialog.querySelector('[data-action="start"]');
   if (button) button.disabled = true;
   try {
-    attempt = await service.startContest(contest.id);
+    const started = await service.startContest(contest.id);
+    if (!started || started.contestId !== contest?.id) return;
+    attempt = started;
     const url = new URL(window.location.href);
     url.searchParams.set('event', contest.id);
     history.replaceState(null, '', url);
@@ -1083,6 +1086,8 @@ find('#next-problems').addEventListener('click', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
+  // Browsers also hide the document after pagehide during a reload or navigation.
+  if (leavingPage) return;
   const hidden = document.hidden;
   const newlyHidden = hidden && !wasHidden;
   wasHidden = hidden;
@@ -1117,10 +1122,19 @@ window.addEventListener('storage', event => {
 });
 
 window.addEventListener('pagehide', () => {
+  leavingPage = true;
   liveRankings.follow();
   void activeWorkspace?.flush();
 });
-window.addEventListener('pageshow', syncLiveRankings);
+window.addEventListener('pageshow', event => {
+  leavingPage = false;
+  wasHidden = document.hidden;
+  syncLiveRankings();
+  if (event.persisted) {
+    nextAttemptCheck = 0;
+    tick();
+  }
+});
 window.addEventListener('hashchange', () => {
   archiveSet = new URLSearchParams(window.location.search).get('practice') ?? '';
   setPicker.value = archiveSet;

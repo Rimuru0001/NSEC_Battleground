@@ -92,16 +92,27 @@ export function createArenaService(browserStorage) {
     } catch { /* Account autosave remains available. */ }
   }
 
+  function draftMap(value) {
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  }
+
   function read() {
     if (persistent) {
       try {
         const saved = browserStorage.getItem(storageKey);
         if (saved) {
           const data = JSON.parse(saved);
-          memory = { practice: data.practice ?? memory.practice, preferredLanguage: data.preferredLanguage };
+          const practice = draftMap(data?.practice);
+          for (const field of ['drafts', 'draftLanguages', 'alternateDrafts']) {
+            practice[field] = draftMap(practice[field]);
+          }
+          if (!Array.isArray(practice.recentLinks)) practice.recentLinks = [];
+          memory = { practice, preferredLanguage: data?.preferredLanguage };
         }
-      } catch {
-        persistent = false;
+      } catch (error) {
+        // Corrupt JSON can be replaced on the next save. Storage access failures
+        // still fall back to the in-memory copy.
+        if (!(error instanceof SyntaxError)) persistent = false;
       }
     }
     return memory;
@@ -149,7 +160,9 @@ export function createArenaService(browserStorage) {
     const existing = pending.get(key);
     if (!force && existing?.attemptId === attemptId && existing.source === source) return existing;
     if (!force && !existing && draftSource(attempt, problemId, language) === source) return null;
-    lastEdit = Math.max(lastEdit + 1, draftVersion(attempt, { problemId, language }) + 1, Date.now() * 1000);
+    // A resumed attempt may have been edited on a device with a faster clock.
+    lastEdit = Math.max(lastEdit + 1, (attempt.draftVersions?.[problemId] ?? 0) + 1,
+      draftVersion(attempt, { problemId, language }) + 1, Date.now() * 1000);
     const draft = { attemptId, problemId, language, source, editVersion: lastEdit };
     pending.set(key, draft);
     localSet(key, JSON.stringify(draft));
@@ -219,7 +232,7 @@ export function createArenaService(browserStorage) {
       if (selected !== eventId) attempt = null;
       selected = eventId;
       const current = await commit('start');
-      if (!current) return null;
+      if (!current || selected !== eventId || attempt?.id !== current.id) return null;
       restoreDrafts(current);
       if (current.finishedAt === null) void syncDrafts(current).catch(() => {});
       return progressFor(attempt);
@@ -241,13 +254,13 @@ export function createArenaService(browserStorage) {
     },
 
     recentPracticeLinks(provider) {
-      return (read().practice.recentLinks ?? []).filter(link => link.provider === provider);
+      return (read().practice.recentLinks ?? []).filter(link => link?.provider === provider && typeof link.slug === 'string');
     },
 
     rememberPracticeLink({ provider, slug }) {
       const state = read();
       const links = state.practice.recentLinks ?? [];
-      state.practice.recentLinks = [{ provider, slug }, ...links.filter(link => link.provider !== provider || link.slug !== slug)].slice(0, 16);
+      state.practice.recentLinks = [{ provider, slug }, ...links.filter(link => link && (link.provider !== provider || link.slug !== slug))].slice(0, 16);
       write(state);
     },
 
