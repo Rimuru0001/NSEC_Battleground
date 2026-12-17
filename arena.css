@@ -168,7 +168,7 @@
 .arena-hero .battle-actions .primary:hover:enabled { border-color: #dce9ff; background: #dce9ff; }
 .arena-hero .catalog-select { min-height: 32px; max-width: 100%; background-color: var(--surface); color: var(--text); }
 .sign-in-intro { color-scheme: dark; }
-#arena, #featured-battle, #upcoming-competitions, #arena-progress, #club { scroll-margin-top: 108px; }
+#arena, #featured-battle, #upcoming-competitions, #arena-progress { scroll-margin-top: 108px; }
 
 .arena-page #arena-progress.dashboard { grid-template-columns: minmax(0, 2.9fr) minmax(245px, 1fr); gap: clamp(16px, 1.85vw, 27px); margin-top: 26px; }
 .arena-page .dashboard-main, .arena-page .dashboard-sidebar { gap: clamp(15px, 1.8vw, 26px); }
@@ -271,7 +271,7 @@
   .arena-page .live-wire a { flex: 0 1 auto; }
   .arena-hero { grid-template-columns: minmax(0, 1fr); margin-top: 16px; }
   .arena-page #arena-progress.dashboard { margin-top: 16px; }
-  #arena, #featured-battle, #upcoming-competitions, #arena-progress, #club { scroll-margin-top: 12px; }
+  #arena, #featured-battle, #upcoming-competitions, #arena-progress { scroll-margin-top: 12px; }
   .arena-page .dashboard-heading, .arena-page #practice-preview .dashboard-heading { padding: 12px; }
   .contest-row { grid-template-columns: 29px minmax(0, 1fr) auto; gap: 8px; padding: 12px; }
   .contest-row-icon { width: 29px; height: 29px; }

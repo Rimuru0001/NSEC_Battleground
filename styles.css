@@ -727,7 +727,7 @@ dialog p + p { margin-top: 9px; }
 
 
 .arena-main .notice { margin-block: 0 16px; }
-#featured-battle, #club, #arena { scroll-margin-block-start: 102px; }
+#featured-battle, #arena { scroll-margin-block-start: 102px; }
 .standings-empty { display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--muted); font-size: .875rem; }
 .skeleton-row, .rank-list .skeleton-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .22fr); align-items: center; gap: 16px; min-height: 60px; padding: 12px 16px; }
 .skeleton { display: block; height: .72rem; border-radius: 5px; background: var(--border-strong); animation: skeleton-pulse 1.5s ease-in-out infinite alternate; }
@@ -868,7 +868,7 @@ dialog p + p { margin-top: 9px; }
   .account-trigger .avatar + svg { display: none; }
   .theme-shortcut svg { width: 19px; height: 19px; }
   #header-entry { order: 2; width: 100%; }
-  #featured-battle, #club, #arena { scroll-margin-block-start: 124px; }
+  #featured-battle, #arena { scroll-margin-block-start: 124px; }
   .arena-grid { margin-top: 0; }
   .leaderboard-table td, .leaderboard-table th { padding-inline: 10px; }
   .footer-inner { flex-direction: column; align-items: start; padding-block: 24px; }

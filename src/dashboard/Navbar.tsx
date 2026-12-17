@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DashboardState } from './state';
-import { Avatar, Icon } from './ui';
+import { Avatar, Icon, initials } from './ui';
 
 const CommandPalette = lazy(() => import('./CommandPalette'));
 
@@ -14,6 +14,8 @@ const navigation = [
 export function Navbar({ state }: { state: DashboardState }) {
   const [isOpen, setOpen] = useState(false);
   const searchKey = /Mac|iPad|iPhone/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+  const name = state.profile?.displayName || state.profile?.name;
+  const menuLabel = name ? `Open menu for ${name} · ${initials(name)}` : 'Open menu';
   const seconds = state.remaining;
   const remaining = seconds == null ? '' : `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} remaining`;
   const current = state.view === 'event-leaderboard' ? 'leaderboard' : state.view;
@@ -48,7 +50,7 @@ export function Navbar({ state }: { state: DashboardState }) {
         </a>)}
         <button type="button" data-action="calendar" aria-haspopup="dialog"><Icon name="calendar" />Calendar</button>
       </nav>
-      <button id="header-search" type="button" aria-label="Open command palette" aria-haspopup="dialog"
+      <button id="header-search" type="button" aria-label={`Search arena… ${searchKey} (open command palette)`} aria-haspopup="dialog"
         aria-expanded={isOpen} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
         <Icon name="search" /><span>Search arena…</span><kbd aria-hidden="true">{searchKey}</kbd>
       </button>
@@ -61,9 +63,9 @@ export function Navbar({ state }: { state: DashboardState }) {
         <span className="theme-moon"><Icon name="moon" /></span>
         <span className="theme-sun"><Icon name="sun" /></span>
       </button>
-      <button className="account-trigger" data-menu-open type="button" aria-label="Open menu" aria-controls="site-menu"
+      <button className="account-trigger" data-menu-open type="button" aria-label={menuLabel} aria-controls="site-menu"
         aria-haspopup="dialog" aria-expanded="false" hidden>
-        {state.profile ? <><Avatar name={state.profile.displayName || state.profile.name} photo={state.profile.photo} /><Icon name="chevron-down" /></> : <Icon name="menu" />}
+        {name ? <><Avatar name={name} photo={state.profile?.photo} /><Icon name="chevron-down" /></> : <Icon name="menu" />}
       </button>
     </div>
     {isOpen && <Suspense fallback={null}><CommandPalette problems={state.searchProblems} events={state.active ? [] : state.events} close={() => setOpen(false)} /></Suspense>}

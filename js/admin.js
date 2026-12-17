@@ -147,8 +147,9 @@ function render() {
   }
   find('#add-item').textContent = 'Add ' + sectionNames[section];
   find('#import-sets').hidden = section === 'events';
-  find('#admin-detail-heading').textContent = section === 'events' ? 'Default Problem Set'
+  const detailLabel = section === 'events' ? 'Default Problem Set'
     : section === 'sets' ? 'Challenges' : 'Problem Set';
+  find('#admin-detail-heading').textContent = detailLabel;
   find('#admin-items').innerHTML = catalog[section].map(item => {
     const set = catalog.sets.find(entry => entry.id === item.setId);
     const detail = section === 'sets'
@@ -158,7 +159,7 @@ function render() {
       eventProblems(item, catalog.problems, catalog.sets).length + ' problems' + eventSchedule(item)
       : section === 'sets' ? publication(item) : html(item.difficulty) + ' · ' + item.points + ' pts';
     return `<tr>
-      <td>${html(item.title)}</td><td>${html(detail)}</td><td>${meta}</td>
+      <td>${html(item.title)}</td><td data-label="${detailLabel}">${html(detail)}</td><td>${meta}</td>
       <td><div class="admin-actions">
         <button class="button subtle" data-edit="${html(item.id)}">Edit</button>
         ${section === 'events' ? `<button class="button subtle" data-host="${html(item.id)}">Host Now</button>` : ''}

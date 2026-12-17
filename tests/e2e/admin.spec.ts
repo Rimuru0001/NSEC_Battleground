@@ -52,6 +52,18 @@ async function fillChallenge(page: Page) {
   return { dialog, checks };
 }
 
+test('admin actions fit a small phone without horizontal scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await openAdmin(page, [{ id: 'intro', title: 'Intro', description: '', published: true }], [{
+    id: 'open', title: 'Campus Open', setId: 'intro', published: true, startsAt: null, endsAt: null, durationMinutes: 45
+  }]);
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  for (const name of ['Edit', 'Host Now', 'Remove']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  expect(await page.locator('.table-scroll').evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+});
+
 test('admins can create and publish a set with a fully specified challenge in one save', async ({ page }) => {
   const { current } = await openAdmin(page);
   await page.getByRole('button', { name: 'Add Problem Set' }).click();

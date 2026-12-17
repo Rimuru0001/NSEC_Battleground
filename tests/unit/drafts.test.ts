@@ -32,3 +32,20 @@ it.each(['{"practice":', '{"practice":{"accepted":{}}}'])('recovers practice aut
   expect(service.isPersistent()).toBe(true);
   expect(createArenaService(storage).getProgress(undefined).drafts.sum).toBe('restored');
 });
+
+it('separates practice drafts and custom tests on a shared browser', async () => {
+  const items = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => items.set(key, value)
+  };
+  const first = createArenaService(storage, 'first');
+  await first.saveDraft({ attemptId: undefined, problemId: 'sum', source: 'only mine' });
+  first.savePracticeTest('sum', { stdin: 'private test' });
+  const second = createArenaService(storage, 'second');
+  expect(second.getProgress(undefined).drafts).toEqual({});
+  expect(second.getPracticeTest('sum')).toBeNull();
+  const returning = createArenaService(storage, 'first');
+  expect(returning.getProgress(undefined).drafts.sum).toBe('only mine');
+  expect(returning.getPracticeTest('sum')).toEqual({ stdin: 'private test' });
+});

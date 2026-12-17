@@ -388,17 +388,17 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
       }
       if (submit && attemptId) {
         const saved = await service.submitCode({ attemptId, problemId: problem.id, source, language });
-        if (stop.signal.aborted) return;
+        // Leaving the editor can cancel sample runs, but a submitted solution
+        // must still reach the judge and update the account's progress.
         if (!saved) {
-          setRun({ label: 'Attempt closed', verdict: 'fail' });
+          if (!stop.signal.aborted) setRun({ label: 'Attempt closed', verdict: 'fail' });
           return;
         }
-        if (attemptId && getCode() === source) {
+        if (!stop.signal.aborted && getCode() === source) {
           savedSources.set(language, source);
           draftState.textContent = 'Submitted to account';
         }
       }
-      if (stop.signal.aborted) return;
       let results;
       let accepted = false;
       if (submit && attemptId) {
@@ -410,20 +410,23 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
         if (!results) throw new Error('The contest judge did not return a verdict. Try submitting again.');
       } else {
         const { runChecks } = await import('./judge.js');
-        if (stop.signal.aborted) return;
+        if (!submit && stop.signal.aborted) return;
         results = await runChecks(source, problem.samples, [], {
           signal: submit ? undefined : stop.signal, language, problemId: problem.id, eventId: attempt?.contestId, attemptId, submit,
           server: submit
         });
       }
-      if (results.practiceAcceptance) service.recordPracticeAccepted(problem.id, results.practiceAcceptance);
+      if (submit && !attemptId && results.practiceAcceptance) {
+        service.recordPracticeAccepted(problem.id, results.practiceAcceptance);
+        accepted = true;
+      }
+      if (accepted) onAccepted(problem);
       if (stop.signal.aborted) return;
       if (results.error) {
         setRun({ label: 'Execution error', verdict: 'fail', error: results.error });
         return;
       }
       const passed = results.passed === results.total;
-      if (submit && !attemptId) accepted = Boolean(results.practiceAcceptance);
       let label = passed ? 'All samples passed' : 'Some tests failed';
       if (submit && passed) label = accepted ? 'Accepted' : 'Attempt closed';
       else if (submit && attemptId) label = 'Submitted · Some tests failed';
@@ -431,12 +434,11 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
         label, results, count: `${results.passed}/${results.total} tests passed`,
         verdict: passed && (!submit || accepted) ? 'pass' : 'fail'
       });
-      if (accepted) onAccepted(problem);
     } catch (error) {
       if (!stop.signal.aborted) setRun({ label: 'Run failed', verdict: 'fail', error: error.message || 'Could not finish the request. Try again.' });
     } finally {
       evaluating = false;
-      refreshActions();
+      if (!stop.signal.aborted) refreshActions();
     }
   }
 

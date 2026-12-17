@@ -5,7 +5,7 @@ export const formatNumber = new Intl.NumberFormat();
 export const battleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 export const problemCount = (count: number) => `${formatNumber.format(count)} ${count === 1 ? 'problem' : 'problems'}`;
 
-function initials(name: string) {
+export function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
 }
 

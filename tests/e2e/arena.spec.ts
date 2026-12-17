@@ -119,6 +119,23 @@ test('students can run JavaScript samples, submit a contest solution, and see th
   await expect(page.locator('.results-stats')).toContainText('100 / 100');
 });
 
+test('a practice acceptance updates the solved count without a page reload', async ({ page }) => {
+  await arena(page, []);
+  await page.route('**/api/runner', route => route.fulfill({ json: route.request().method() === 'GET'
+    ? { languages: ['javascript'] }
+    : { passed: 2, total: 2, samples: [{ passed: true, output: '5' }], practiceAcceptance: { acceptedAt: Date.now(), points: 100 } }
+  }));
+  await page.goto('/');
+  const count = page.locator('.solved-ring > div');
+  await expect(count).toHaveText('0 / 1');
+  await page.locator('#practice-preview-rows a').click();
+  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await expect(page.locator('#code-result')).toContainText('Accepted');
+  await page.getByRole('link', { name: 'NSEC Battleground home' }).click();
+  await expect(count).toHaveText('1 / 1');
+  await expect(page.locator('#practice-preview-rows')).toContainText('Solved');
+});
+
 test('command palette supports keyboard navigation and theme switching at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 844 });
   await arena(page, []);
@@ -128,6 +145,7 @@ test('command palette supports keyboard navigation and theme switching at phone 
   await page.keyboard.press('ControlOrMeta+K');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await expect(palette).toBeVisible();
+  await expect(palette.getByRole('option', { name: /club/i })).toHaveCount(0);
   const input = palette.getByRole('combobox');
   await expect(input).toBeFocused();
   await input.fill('theme');
@@ -167,6 +185,7 @@ test('contest tabs open upcoming details and archived standings', async ({ page 
 
   await page.goto('/');
   await page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(page.getByRole('link', { name: /club/i })).toHaveCount(0);
   await page.getByRole('link', { name: 'Contests', exact: true }).click();
   await expect(page.locator('#upcoming-competitions')).toBeFocused();
   await page.getByRole('button', { name: 'View calendar' }).click();
@@ -309,7 +328,7 @@ test('dashboard and command palette pass automated WCAG checks', async ({ page }
   await arena(page, []);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Campus Open' }).first()).toBeVisible();
-  const scan = () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  const scan = () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect((await scan()).violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(node => node.target) }))).toEqual([]);
   await page.keyboard.press('ControlOrMeta+K');
   await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
@@ -537,4 +556,116 @@ test('a Codeforces question in a published set opens in the arena and returns to
   await page.getByRole('link', { name: 'Codeforces problems' }).click();
   await expect(page.getByLabel('Problem set')).toHaveValue('basics');
   await expect(link).toBeVisible();
+});
+
+test('unassigned practice drafts need explicit recovery and remain separate after switching accounts', async ({ page }) => {
+  await arena(page, []);
+  let practiceKey = 'first';
+  await page.route('**/api/auth/session', route => route.fulfill({ json: { practiceKey, user: { name: 'Test Student', role: 'student' } } }));
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('nsec-battleground-v1', JSON.stringify({
+    practice: { drafts: { sum: 'function solve() { return 9331; }' } }
+  })));
+  async function openProfile() {
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('button', { name: /Profile settings/ }).click();
+  }
+  await openProfile();
+  await page.getByRole('button', { name: 'Restore my older practice drafts' }).click();
+  await expect(page.locator('#practice-restored')).toContainText('Practice restored');
+  await page.locator('#cancel-profile').click();
+  await page.locator('#practice-preview-rows a').click();
+  const editor = page.frameLocator('iframe[title="Code editor"]').locator('.view-lines');
+  await expect(editor).toContainText('9331');
+  practiceKey = 'second';
+  await page.reload();
+  await expect(editor).toContainText('Write your solution');
+  await openProfile();
+  await expect(page.locator('#older-practice')).toBeHidden();
+  practiceKey = 'first';
+  await page.reload();
+  await expect(editor).toContainText('9331');
+});
+
+test('the dashboard receives a practice verdict after leaving the editor', async ({ page }) => {
+  await arena(page, []);
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/runner', async route => {
+    if (route.request().method() === 'GET') return route.fallback();
+    await wait;
+    return route.fulfill({ json: { passed: 2, total: 2, samples: [{ passed: true, output: '5' }],
+      practiceAcceptance: { acceptedAt: Date.now(), points: 100 } } });
+  });
+  await page.goto('/');
+  await page.locator('#practice-preview-rows a').click();
+  const request = page.waitForRequest(request => request.url().endsWith('/api/runner') && request.method() === 'POST');
+  await page.locator('#submit-code').click();
+  await request;
+  await page.getByRole('link', { name: 'NSEC Battleground home' }).click();
+  const count = page.locator('.solved-ring > div');
+  await expect(count).toHaveText('0 / 1');
+  release();
+  await expect(count).toHaveText('1 / 1');
+});
+
+test('a submitted contest solution reaches the judge when the student leaves during the save', async ({ page }) => {
+  const { judged } = await arena(page, []);
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/student/attempt', async route => {
+    if (route.request().postDataJSON()?.action === 'submit') await wait;
+    return route.fallback();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Join Battle', exact: true }).click();
+  await page.getByRole('button', { name: 'Start Contest', exact: true }).click();
+  const request = page.waitForRequest(request => request.url().endsWith('/api/student/attempt') && request.postDataJSON()?.action === 'submit');
+  await page.locator('#submit-code').click();
+  await request;
+  await page.getByRole('link', { name: 'NSEC Battleground home' }).click();
+  await expect(page.locator('.solved-ring > div')).toBeVisible();
+  release();
+  await expect.poll(() => judged).toEqual(['sum']);
+});
+
+test('practice search and difficulty filters do not hide contest questions', async ({ page }) => {
+  await arena(page, []);
+  await page.goto('/#problems');
+  await page.locator('#problem-search').fill('unmatched');
+  await page.locator('[data-filter="hard"]').click();
+  await page.getByRole('link', { name: 'NSEC Battleground home' }).click();
+  await page.getByRole('button', { name: 'Join Battle', exact: true }).click();
+  await page.getByRole('button', { name: 'Start Contest', exact: true }).click();
+  await expect(page.locator('#submit-code')).toBeVisible();
+  await page.evaluate(() => { location.hash = '#contest'; });
+  await expect(page.locator('#problem-search')).toHaveValue('');
+  await expect(page.locator('#problem-rows')).toContainText(problem.title);
+  await page.evaluate(() => { location.hash = '#problems'; });
+  await expect(page.locator('#problem-search')).toHaveValue('unmatched');
+  await expect(page.locator('[data-filter="hard"]')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a second dashboard tab picks up server-confirmed practice solves', async ({ page, context }) => {
+  const editor = await context.newPage();
+  let solved = false;
+  const acceptance = { acceptedAt: Date.now(), points: 100 };
+  for (const tab of [page, editor]) {
+    await arena(tab, []);
+    await tab.route('**/api/auth/session', route => route.fulfill({ json: {
+      user: { name: 'Test Student', role: 'student' }, practiceKey: 'student', practiceAccepted: solved ? { sum: acceptance } : {}
+    } }));
+  }
+  await editor.route('**/api/runner', route => {
+    if (route.request().method() === 'GET') return route.fallback();
+    solved = true;
+    return route.fulfill({ json: { passed: 2, total: 2, samples: [{ passed: true, output: '5' }], practiceAcceptance: acceptance } });
+  });
+  await page.goto('/');
+  const count = page.locator('.solved-ring > div');
+  await expect(count).toHaveText('0 / 1');
+  await editor.goto('/#solve/sum');
+  await editor.locator('#submit-code').click();
+  await expect(editor.locator('#code-result')).toContainText('Accepted');
+  await expect(count).toHaveText('1 / 1');
 });

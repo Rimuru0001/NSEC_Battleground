@@ -16,8 +16,7 @@ const destinations = [
   { id: 'problems', label: 'Browse practice problems', icon: 'code' },
   { id: 'upcoming-competitions', label: 'View contest schedule', icon: 'calendar' },
   { id: 'leaderboard', label: 'View Leaderboard', icon: 'trophy' },
-  { id: 'event-leaderboard', label: 'View Event Rankings', icon: 'flag' },
-  { id: 'club', label: 'About the club', icon: 'users' }
+  { id: 'event-leaderboard', label: 'View Event Rankings', icon: 'flag' }
 ];
 
 export default function CommandPalette({ problems, events, close }: { problems: Problem[]; events: Battle[]; close: () => void }) {
@@ -61,7 +60,7 @@ export default function CommandPalette({ problems, events, close }: { problems: 
       <div className="command-input">
         <Icon name="search" />
         <Command.Input ref={input} value={query} onValueChange={setQuery} placeholder="Search contests, problems, or actions…" />
-        <button type="button" className="button subtle" aria-label="Close command palette" onClick={() => dialog.current?.close()}>Esc</button>
+        <button type="button" className="button subtle" aria-label="Esc · Close command palette" onClick={() => dialog.current?.close()}>Esc</button>
       </div>
       <Command.List>
         {relevant.length > 0 && <Command.Group heading="Actions">

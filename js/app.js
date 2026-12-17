@@ -4,7 +4,7 @@ import { eventProblems, setProblems } from './event-problems.js';
 import { defaultLanguage, draftLanguage } from './languages.js';
 import { linkedPractice, linkedPracticeProblem, linkedProvider, problemFromPracticeLink } from './external-practice.js';
 import { bindProfile, renderAvatar } from './profile.js';
-import { createArenaService, requestJson, storageKey } from './service.js';
+import { createArenaService, requestJson } from './service.js';
 import { difficulty, escapeHtml as html, icon } from './ui.js';
 import { arenaActions, updateDashboard } from '../src/dashboard/state';
 import { createLiveRankings } from '../src/dashboard/live-rankings';
@@ -25,7 +25,7 @@ try {
 } catch {
   // The arena still works for the lifetime of this page.
 }
-const service = createArenaService(storage);
+let service = createArenaService();
 let attempt = null;
 let user;
 let selecting = false;
@@ -40,6 +40,8 @@ let checkingAttempt = false;
 let nextAttemptCheck = 0;
 let filter = 'all';
 let search = '';
+let problemScope = 'practice';
+const problemFilters = new Map();
 let wasHidden = document.hidden;
 let leavingPage = false;
 let pendingFinishNotice = false;
@@ -110,7 +112,7 @@ function syncSelection() {
     setPicker.innerHTML = practiceOptions;
     previousPracticeOptions = practiceOptions;
   }
-  setPicker.value = archiveSet ?? '';
+  syncPracticePicker();
   renderBattleSchedule();
 }
 
@@ -263,6 +265,11 @@ async function codeforcesChallenge(contestId, index, signal) {
   });
 }
 
+function syncPracticePicker() {
+  setPicker.value = archiveSet;
+  if (setPicker.selectedIndex < 0) selectPracticeSet('');
+}
+
 function selectPracticeSet(next) {
   if (next !== codeforcesOption) cancelCodeforcesSearch();
   archiveSet = next;
@@ -283,9 +290,24 @@ function renderLinkedPractice(provider) {
     `<li><a class="challenge-link" href="#${problem.provider}/${problem.slug}">${html(problem.title)}</a></li>`).join('');
 }
 
+function selectProblemFilters(scope) {
+  if (scope === problemScope) return;
+  problemFilters.set(problemScope, { query: practiceSearch.value, filter, problemPage });
+  problemScope = scope;
+  const saved = problemFilters.get(scope);
+  practiceSearch.value = saved?.query ?? '';
+  search = practiceSearch.value.trim().toLowerCase();
+  filter = saved?.filter ?? 'all';
+  problemPage = saved?.problemPage ?? 0;
+  for (const choice of document.querySelectorAll('[data-filter]')) {
+    choice.setAttribute('aria-pressed', String(choice.dataset.filter === filter));
+  }
+}
+
 function renderProblems() {
   const external = inCodeforcesArchive();
   const inContest = route()[0] === 'contest';
+  selectProblemFilters(inContest ? 'contest:' + contest?.id : 'practice');
   const provider = !inContest && linkedProvider(archiveSet);
   const showLinks = Boolean(provider);
   find('#linked-practice').hidden = !showLinks;
@@ -569,9 +591,9 @@ async function renderRoute(focus = false) {
   resultsView.hidden = view !== 'results';
   find('#problems-heading').textContent = inContest ? 'Contest Problems' : 'Problem Archive';
 
-  const section = ['#club', '#featured-battle', '#upcoming-competitions', '#arena-progress'].includes(window.location.hash) ? find(window.location.hash) : null;
+  const section = ['#featured-battle', '#upcoming-competitions', '#arena-progress'].includes(window.location.hash) ? find(window.location.hash) : null;
   const nav = external || linked || view === 'solve' ? 'problems' : inContest || view === 'results' ? 'arena'
-    : section && ['club', 'upcoming-competitions'].includes(section.id) ? section.id : view;
+    : section?.id === 'upcoming-competitions' ? section.id : view;
   document.body.dataset.workspacePage = nav;
   const contestPage = nav === 'upcoming-competitions';
   for (const link of document.querySelectorAll('[data-nav]')) {
@@ -617,10 +639,14 @@ async function renderRoute(focus = false) {
         const { mountWorkspace } = await import('./workspace.js');
         if (sequence !== routeSequence) return;
         if (inContest) service.rememberProblem(attempt.id, problem.id);
+        const board = inContest ? attempt.contestId : null;
         activeWorkspace = mountWorkspace(workspace, problem, challengeList, inContest ? attempt : null, service, accepted => {
           announce(accepted.title + ' accepted.');
-          if (!inContest) renderPracticeProgress();
-          const board = inContest ? contest?.id : null;
+          if (inContest) {
+            applyAttemptUpdate(service.getAttempt());
+            if (!resultsView.hidden) renderResults();
+          } else renderPracticeProgress();
+          if (!problemView.hidden) renderProblems();
           standingsReadAt.delete(board);
           void refreshStandings(board);
         });
@@ -942,7 +968,20 @@ document.addEventListener('click', event => {
 
   switch (button.dataset.action) {
     case 'profile':
-      if (user) openProfile(user);
+      if (user) {
+        find('#older-practice').hidden = !service.hasOlderPractice();
+        find('#practice-restored').textContent = '';
+        openProfile(user);
+      }
+      break;
+    case 'restore-practice':
+      if (service.restoreOlderPractice()) {
+        find('#older-practice').hidden = true;
+        find('#practice-restored').textContent = 'Practice restored. Reopen a problem to load its draft.';
+      } else {
+        find('#profile-error').textContent = 'Could not restore drafts. Check the available storage in this browser.';
+        find('#profile-error').hidden = false;
+      }
       break;
     case 'retry-codeforces-statement':
       if (route()[0] === 'codeforces-solve') void renderRoute();
@@ -1060,6 +1099,7 @@ practiceSearch.addEventListener('input', event => {
 
 arenaActions.searchArchive = query => {
   selectPracticeSet('');
+  selectProblemFilters('practice');
   filter = 'all';
   for (const choice of document.querySelectorAll('[data-filter]')) {
     choice.setAttribute('aria-pressed', String(choice.dataset.filter === 'all'));
@@ -1113,12 +1153,14 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-window.addEventListener('storage', event => {
-  if (event.key === storageKey) {
-    if (!problemView.hidden) renderProblems();
-    if (!arena.hidden) renderPracticeProgress();
-    if (!arena.hidden || !leaderboard.hidden || !problemView.hidden) void refreshStandings();
-  }
+window.addEventListener('storage', async event => {
+  if (event.key === service.progressKey) {
+    if (!await service.refreshPracticeAccepted().catch(() => false)) return;
+    standingsReadAt.delete(null);
+    if (!arena.hidden || !leaderboard.hidden || !problemView.hidden) void refreshStandings(null);
+  } else if (event.key !== service.practiceKey) return;
+  if (!problemView.hidden) renderProblems();
+  if (!arena.hidden) renderPracticeProgress();
 });
 
 window.addEventListener('pagehide', () => {
@@ -1137,7 +1179,7 @@ window.addEventListener('pageshow', event => {
 });
 window.addEventListener('hashchange', () => {
   archiveSet = new URLSearchParams(window.location.search).get('practice') ?? '';
-  setPicker.value = archiveSet;
+  syncPracticePicker();
   void renderRoute(true);
 });
 
@@ -1205,17 +1247,18 @@ async function initialize() {
   if (catalogRequest.status === 'fulfilled') {
     catalog = catalogRequest.value;
     catalogStatus = 'ready';
-    service.adjustClock(catalog.serverTime);
   } else {
     catalogStatus = 'error';
   }
   if (sessionRequest.status === 'fulfilled') {
     user = sessionRequest.value.user;
     if (!user) return redirectToLogin();
+    service = createArenaService(storage, sessionRequest.value.practiceKey);
     service.setPracticeAccepted(sessionRequest.value.practiceAccepted);
   } else {
     showMessage('Could not check your session. Refresh to try again.');
   }
+  service.adjustClock(catalog.serverTime);
   showAccount();
   const requestedEvent = catalog.events.some(event => event.id === eventId) ? eventId : null;
   syncSelection();

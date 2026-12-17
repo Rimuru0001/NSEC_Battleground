@@ -27,7 +27,12 @@ export async function requestJson(path, { method = 'GET', body, keepalive = fals
   }
 }
 
-export function createArenaService(browserStorage) {
+export function createArenaService(browserStorage, accountKey = '') {
+  const practiceKey = accountKey ? storageKey + ':' + accountKey : storageKey;
+  const progressKey = practiceKey + ':progress';
+  const oldTestPrefix = 'nsec-practice-test:';
+  const testPrefix = accountKey ? practiceKey + ':test:' : oldTestPrefix;
+  const restoredKey = storageKey + ':restored';
   let memory = { practice: { drafts: {}, accepted: {} } };
   let persistent = Boolean(browserStorage);
   let selected;
@@ -99,7 +104,7 @@ export function createArenaService(browserStorage) {
   function read() {
     if (persistent) {
       try {
-        const saved = browserStorage.getItem(storageKey);
+        const saved = browserStorage.getItem(practiceKey);
         if (saved) {
           const data = JSON.parse(saved);
           const practice = draftMap(data?.practice);
@@ -121,9 +126,49 @@ export function createArenaService(browserStorage) {
   function write(data) {
     memory = data;
     if (persistent) {
-      try { browserStorage.setItem(storageKey, JSON.stringify(data)); }
+      try { browserStorage.setItem(practiceKey, JSON.stringify(data)); }
       catch { persistent = false; }
     }
+  }
+
+  function olderPractice() {
+    if (!accountKey || !persistent || localGet(restoredKey)) return null;
+    let previous;
+    try { previous = draftMap(JSON.parse(localGet(storageKey))); }
+    catch { previous = {}; }
+    const older = draftMap(previous.practice);
+    const drafts = Object.entries(draftMap(older.drafts));
+    const tests = localKeys().filter(key => key?.startsWith(oldTestPrefix));
+    return drafts.length || tests.length ? { previous, older, drafts, tests } : null;
+  }
+
+  // Unassigned drafts predate account-specific storage. Only import them on
+  // request, keeping the current language and any newer edits for each problem.
+  function restoreOlderPractice() {
+    const legacy = olderPractice();
+    if (!legacy) return false;
+    const { previous, older, drafts, tests } = legacy;
+    const state = read();
+    const practice = state.practice;
+    for (const [problemId, source] of drafts) {
+      if (!/^[a-z0-9][a-z0-9:_-]{0,159}$/i.test(problemId) || Object.hasOwn(Object.prototype, problemId)) continue;
+      const sources = [[draftLanguage(older, problemId), source], ...Object.entries(draftMap(older.alternateDrafts?.[problemId]))];
+      for (const [language, code] of sources) {
+        if (!Object.hasOwn(languageChoices, language) || typeof code !== 'string' ||
+            draftSource(practice, problemId, language) !== undefined) continue;
+        updateDraft(practice, { problemId, language, source: code }, !Object.hasOwn(practice.drafts, problemId));
+      }
+    }
+    if (!practice.recentLinks?.length && Array.isArray(older.recentLinks)) practice.recentLinks = older.recentLinks;
+    if (!practice.activeDays?.length && Array.isArray(older.activeDays)) practice.activeDays = older.activeDays;
+    state.preferredLanguage ??= previous.preferredLanguage;
+    if (!localSet(practiceKey, JSON.stringify(state))) return false;
+    for (const key of tests) {
+      const target = testPrefix + key.slice(oldTestPrefix.length);
+      const test = localGet(key);
+      if (test != null && localGet(target) == null && !localSet(target, test)) return false;
+    }
+    return localSet(restoredKey, '1');
   }
 
   function progressFor(current) {
@@ -203,7 +248,7 @@ export function createArenaService(browserStorage) {
   }
 
   return {
-    adjustClock,
+    adjustClock, practiceKey, progressKey, hasOlderPractice: () => Boolean(olderPractice()), restoreOlderPractice,
     now: () => Date.now() + serverDifference,
     isPersistent: () => persistent,
     getAttempt: () => attempt ? progressFor(attempt) : null,
@@ -244,12 +289,12 @@ export function createArenaService(browserStorage) {
 
     getPracticeTest(problemId) {
       if (practiceTests.has(problemId)) return practiceTests.get(problemId);
-      try { return JSON.parse(localGet('nsec-practice-test:' + problemId) ?? 'null'); }
+      try { return JSON.parse(localGet(testPrefix + problemId) ?? 'null'); }
       catch { return null; }
     },
 
     savePracticeTest(problemId, test) {
-      if (localSet('nsec-practice-test:' + problemId, JSON.stringify(test))) practiceTests.delete(problemId);
+      if (localSet(testPrefix + problemId, JSON.stringify(test))) practiceTests.delete(problemId);
       else practiceTests.set(problemId, test);
     },
 
@@ -313,16 +358,26 @@ export function createArenaService(browserStorage) {
     },
 
     setPracticeAccepted: accepted => { practiceAccepted = accepted ?? {}; },
+    async refreshPracticeAccepted() {
+      // A storage notification only signals a change. Fetch the verified credit
+      // and ignore it if the browser has since switched to another account.
+      const session = await requestJson('/api/auth/session');
+      if (!session.user || session.practiceKey !== accountKey) return false;
+      practiceAccepted = { ...practiceAccepted, ...session.practiceAccepted };
+      return true;
+    },
     recordPracticeAccepted(problemId, acceptance) {
-      practiceAccepted[problemId] = acceptance;
+      // The dashboard memoizes totals by the identity of the last progress snapshot.
+      practiceAccepted = { ...practiceAccepted, [problemId]: acceptance };
       const state = read();
       const days = new Set(Array.isArray(state.practice.activeDays) ? state.practice.activeDays : []);
       for (const entry of Object.values(state.practice.accepted ?? {})) {
-        if (Number.isFinite(entry.acceptedAt)) days.add(localDay(new Date(entry.acceptedAt)));
+        if (Number.isFinite(entry?.acceptedAt)) days.add(localDay(new Date(entry.acceptedAt)));
       }
       days.add(localDay(new Date()));
       state.practice.activeDays = [...days];
       write(state);
+      if (accountKey) localSet(progressKey, String(Date.now()));
     },
 
     queueTabSwitch() {
