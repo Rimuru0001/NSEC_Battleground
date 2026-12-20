@@ -2,9 +2,13 @@
 
 The frontend for NSEC Battleground, a competitive programming arena created by Rimuru. [Visit the live arena](https://nsec-battleground.vercel.app/).
 
-The arena uses Vite, React, TypeScript, and shared CSS tokens. The sign-in and admin pages, contest services, and runner also ship in the build. All protected routes use the same-origin NSEC backend for Google sign-in, catalog access, timed attempts, and permissions.
+The arena uses Vite, React, TypeScript, and shared CSS tokens. The sign-in and admin pages, contest services, and runner also ship in the build. All protected routes use the same-origin NSEC backend for Firebase session verification, catalog access, timed attempts, and permissions.
 
 The challenge workspace loads Monaco when a problem opens and includes starter files and a test console for 19 languages. The Problem Archive includes in-arena Exercism sets and a searchable Codeforces catalog. Press Ctrl or Command + K to jump to a problem or action. In the editor, Ctrl or Command + Enter runs samples, and adding Shift submits the solution.
+
+## Pterodactyl
+
+The frontend uses the backend API for MariaDB storage. Set `NSEC_BACKEND_URL` in the frontend server’s `.env` to the backend HTTP(S) origin without a trailing slash. Enable Google in Firebase Authentication and add the public frontend hostname to Authorized domains. Set `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `NSEC_ORIGIN`, `NSEC_OWNER_EMAIL` and all `MARIADB_*` settings on the backend. The browser receives the public web config from the session endpoint and uses the Firebase SDK to open the Google account chooser. Run `npm run build:pterodactyl` in the backend checkout to package both servers.
 
 ## Local development
 

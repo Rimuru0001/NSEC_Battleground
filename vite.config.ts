@@ -17,7 +17,11 @@ function pages(): Plugin {
     else if (path === '/runner.html') response.setHeader('Content-Security-Policy', runnerPolicy);
     else if (path === '/' || /^\/(?:index\.html|(?:admin|login)(?:\/|\.html)?)$/.test(path ?? '')) {
       const policy = dev ? pagePolicy.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'") : pagePolicy;
-      response.setHeader('Content-Security-Policy', policy);
+      response.setHeader('Content-Security-Policy', path?.startsWith('/login')
+        ? policy
+          .replace("script-src 'self'", "script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com")
+          .replace("connect-src 'self'", "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com")
+          .replace("frame-src 'self'", "frame-src 'self' https://*.firebaseapp.com") : policy);
       response.setHeader('X-Content-Type-Options', 'nosniff');
     }
     next();

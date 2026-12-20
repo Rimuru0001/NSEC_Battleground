@@ -14,7 +14,7 @@
 .sign-in-art {
   position: relative;
   overflow: hidden;
-  margin: 0 calc(-1 * var(--pad)) 32px;
+  margin: 0 calc(-1 * var(--pad)) 24px;
   height: clamp(150px, 42vw, 192px);
   background: radial-gradient(ellipse at bottom, #1d2c96, #080e3a 75%);
 }
@@ -31,18 +31,21 @@
 .sign-in-content h1 { font: 680 clamp(1.38rem, 4.5vw, 1.62rem)/1.25 var(--display); letter-spacing: -.04em; text-wrap: balance; }
 #sign-in-description { margin-top: 12px; color: var(--muted); font-size: .925rem; line-height: 1.6; text-wrap: pretty; }
 .google-button {
-  margin-top: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   width: 100%;
   min-height: 48px;
-  gap: 12px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-  font-size: .91rem;
-  border-radius: 8px;
-  box-shadow: var(--panel-shadow);
+  margin-top: 24px;
+  border: 1px solid #b8bdc8;
+  border-radius: 10px;
+  background: #fff;
+  color: #1f1f1f;
+  font-size: .925rem;
+  font-weight: 550;
 }
-a.google-button:hover { background: var(--surface-inset); border-color: var(--accent-border); }
+.google-button:hover:enabled { background: #f1f5ff; border-color: #8d99af; color: #1f1f1f; }
 .sign-in-message { margin-top: 14px; color: var(--muted); font-size: .86rem; }
 .sign-in-message.error { color: var(--red); }
 .sign-in-back { display: inline-block; margin-top: 12px; color: var(--accent); font-size: .9rem; font-weight: 600; }
