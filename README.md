@@ -1,6 +1,6 @@
 # NSEC Battleground
 
-The frontend for NSEC Battleground, a competitive programming arena created by Rimuru. [Visit the live arena](https://nsec-battleground.vercel.app/).
+The frontend for NSEC Battleground, a competitive programming arena created by Rimuru. [Visit the live arena](https://www.nsecbattleground.dev/).
 
 The arena uses Vite, React, TypeScript, and shared CSS tokens. The sign-in and admin pages, contest services, and runner also ship in the build. All protected routes use the same-origin NSEC backend for Firebase session verification, catalog access, timed attempts, and permissions.
 
