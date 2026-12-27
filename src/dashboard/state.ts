@@ -60,13 +60,12 @@ export interface DashboardState {
   profile?: { name: string; displayName?: string; photo?: string | null };
   selecting: boolean;
   hasResult: boolean;
-  remaining?: number;
-  now: number;
+  today: number;
   view: string;
   ranks: Rankings;
   featuredRanks: Rankings;
   tableRanks: Rankings;
-  contestProblems: boolean;
+  sidebarBoard?: 'practice' | 'contest';
   wireUpdate?: string;
   toast?: { id: number; message: string };
 }
@@ -86,12 +85,11 @@ let state: DashboardState = {
   signedIn: false,
   selecting: false,
   hasResult: false,
-  now: Date.now(),
+  today: new Date().setHours(0, 0, 0, 0),
   view: 'arena',
   ranks: { status: 'loading', rows: [] },
   featuredRanks: { status: 'loading', rows: [] },
-  tableRanks: { status: 'loading', rows: [] },
-  contestProblems: false
+  tableRanks: { status: 'loading', rows: [] }
 };
 
 const listeners = new Set<() => void>();
@@ -110,6 +108,18 @@ export function updateDashboard(patch: Partial<DashboardState>) {
 
 export function useDashboard() {
   return useSyncExternalStore(subscribe, () => state);
+}
+
+// Only the two countdowns need a new snapshot every second.
+let clock: { now: number; remaining?: number } = { now: Date.now() };
+
+export function updateClock(now: number, remaining?: number) {
+  clock = { now, remaining };
+  for (const listener of listeners) listener();
+}
+
+export function useClock() {
+  return useSyncExternalStore(subscribe, () => clock);
 }
 
 export const arenaActions: {

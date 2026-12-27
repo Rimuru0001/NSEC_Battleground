@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { DashboardState } from './state';
+import { type DashboardState, useClock } from './state';
 import { Avatar, Icon, initials } from './ui';
 
 const CommandPalette = lazy(() => import('./CommandPalette'));
@@ -11,13 +11,20 @@ const navigation = [
   ['leaderboard', 'Leaderboard', 'trophy']
 ];
 
+function SessionBadge() {
+  const { remaining: seconds = 0 } = useClock();
+  const remaining = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} remaining`;
+  return <button id="header-entry" className={`button session-badge${seconds < 300 ? ' overtime' : ''}`}
+    type="button" data-action="arena-entry" title="Resume Battle">
+    <Icon name="timer" /><span id="session-badge">{remaining}</span><Icon name="arrow-right" />
+  </button>;
+}
+
 export function Navbar({ state }: { state: DashboardState }) {
   const [isOpen, setOpen] = useState(false);
   const searchKey = /Mac|iPad|iPhone/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   const name = state.profile?.displayName || state.profile?.name;
   const menuLabel = name ? `Open menu for ${name} · ${initials(name)}` : 'Open menu';
-  const seconds = state.remaining;
-  const remaining = seconds == null ? '' : `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} remaining`;
   const current = state.view === 'event-leaderboard' ? 'leaderboard' : state.view;
 
   useEffect(() => {
@@ -54,10 +61,7 @@ export function Navbar({ state }: { state: DashboardState }) {
         aria-expanded={isOpen} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
         <Icon name="search" /><span>Search arena…</span><kbd aria-hidden="true">{searchKey}</kbd>
       </button>
-      {state.active && <button id="header-entry" className={`button session-badge${seconds != null && seconds < 300 ? ' overtime' : ''}`}
-        type="button" data-action="arena-entry" title="Resume Battle">
-        <Icon name="timer" /><span id="session-badge">{remaining}</span><Icon name="arrow-right" />
-      </button>}
+      {state.active && <SessionBadge />}
       <button className="theme-toggle theme-shortcut" type="button" aria-label="Switch color theme" title="Switch color theme"
         onClick={() => document.querySelector<HTMLButtonElement>('[data-theme-toggle]')?.click()}>
         <span className="theme-moon"><Icon name="moon" /></span>

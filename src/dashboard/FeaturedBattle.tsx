@@ -1,8 +1,9 @@
 import { downloadCalendar } from './calendar';
-import { arenaActions, type DashboardState } from './state';
+import { arenaActions, type DashboardState, useClock } from './state';
 import { battleDate, formatNumber, Icon, problemCount, Skeleton } from './ui';
 
-function Countdown({ target, now, label }: { target: number; now: number; label: string }) {
+function Countdown({ target, label }: { target: number; label: string }) {
+  const { now } = useClock();
   const seconds = Math.max(0, Math.ceil((target - now) / 1000));
   const days = Math.floor(seconds / 86400);
   const parts = [Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60];
@@ -30,7 +31,7 @@ function BattlePicker({ events, event, active, selecting }: Pick<DashboardState,
 }
 
 function BattleDetails({ state }: { state: DashboardState }) {
-  const { active, hasResult, phase, event, selecting, signedIn, featuredRanks, now } = state;
+  const { active, hasResult, phase, event, selecting, signedIn, featuredRanks } = state;
   if (!event) return null;
   const target = phase === 'Upcoming' ? event.startsAt : phase === 'Live' ? event.endsAt : null;
   const canJoin = phase === 'Open' || phase === 'Live';
@@ -44,7 +45,7 @@ function BattleDetails({ state }: { state: DashboardState }) {
       <span className="phase" id="contest-phase" data-phase={phase.toLowerCase()}>
         <span className="status-dot" />{phase === 'Live' ? 'Live now' : phase === 'Open' ? 'Open for entries' : phase}
       </span>
-      {target != null && <Countdown target={target} now={now} label={phase === 'Upcoming' ? 'Starts in' : 'Ends in'} />}
+      {target != null && <Countdown target={target} label={phase === 'Upcoming' ? 'Starts in' : 'Ends in'} />}
       {hasResult && <span className="submitted"><Icon name="check" />Submitted</span>}
     </div>
     <h1 id="featured-heading" aria-live="polite">

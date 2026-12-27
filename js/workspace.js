@@ -272,7 +272,9 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
   }
 
   function updateSwitchUsage(currentAttempt) {
-    if (switchUsage) switchUsage.textContent = `Tab-switch warnings used: ${currentAttempt.tabSwitches} of 2. A third switch submits your contest.`;
+    if (!switchUsage) return;
+    const message = `Tab-switch warnings used: ${currentAttempt.tabSwitches} of 2. A third switch submits your contest.`;
+    if (switchUsage.textContent !== message) switchUsage.textContent = message;
   }
 
   function captureDraft() {
@@ -294,16 +296,16 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
     try {
       const saved = await service.saveDraft({ attemptId, problemId: problem.id, source, language: savedLanguage });
       if (saved) savedSources.set(savedLanguage, source);
-      if (language !== savedLanguage || getCode() !== source) return;
+      if (stop.signal.aborted || language !== savedLanguage || getCode() !== source) return;
       if (saved) {
         draftState.textContent = attemptId ? 'Saved to account' : service.isPersistent() ? 'Draft saved' : 'Draft held in this page';
       } else {
         draftState.textContent = service.getAttempt()?.finishedAt === null ? 'A newer draft is saved to your account' : 'Attempt closed';
       }
     } catch {
-      if (language === savedLanguage && getCode() === source) {
+      if (!stop.signal.aborted && language === savedLanguage && getCode() === source) {
         draftState.textContent = 'Draft sync failed · retrying';
-        if (!stop.signal.aborted && document.visibilityState === 'visible') saveTimer = setTimeout(flush, 3000);
+        if (document.visibilityState === 'visible') saveTimer = setTimeout(flush, 3000);
       }
     }
   }
@@ -453,6 +455,8 @@ export function mountWorkspace(root, problem, problems, attempt, service, onAcce
       void flush();
       theme.disconnect();
       stop.abort();
+      monaco = undefined;
+      root.replaceChildren();
     }
   };
 }

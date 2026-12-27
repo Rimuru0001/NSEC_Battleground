@@ -6,7 +6,7 @@ import { linkedPractice, linkedPracticeProblem, linkedProvider, problemFromPract
 import { bindProfile, renderAvatar } from './profile.js';
 import { createArenaService, requestJson } from './service.js';
 import { difficulty, escapeHtml as html, icon } from './ui.js';
-import { arenaActions, updateDashboard } from '../src/dashboard/state';
+import { arenaActions, updateClock, updateDashboard } from '../src/dashboard/state';
 import { createLiveRankings } from '../src/dashboard/live-rankings';
 
 const find = selector => document.querySelector(selector);
@@ -130,9 +130,12 @@ function eventPhase(event) {
   return event.startsAt == null ? 'Open' : 'Live';
 }
 
-function dateRange(event) {
-  if (!event?.startsAt) return '';
-  return battleDate.formatRange(event.startsAt, event.endsAt);
+function contestWindow({ startsAt, endsAt }) {
+  if (startsAt == null && endsAt == null) return '';
+  if (endsAt == null) return '<p>Contest opens ' + html(battleDate.format(startsAt)) + '.</p>';
+  const dates = startsAt == null ? 'Contest closes ' + battleDate.format(endsAt)
+    : 'Contest window ' + battleDate.formatRange(startsAt, endsAt);
+  return '<p>' + html(dates) + '. Attempts close when the event ends.</p>';
 }
 
 function upcomingBattles() {
@@ -163,8 +166,15 @@ function renderPracticeProgress() {
   updateDashboard({ solved: accepted, activeDays: Array.isArray(activeDays) ? activeDays : [] });
 }
 
+function problemSearchText(problem) {
+  return [problem.title, problem.letter, problem.difficulty, ...problem.tags].join(' ').toLowerCase();
+}
+
+// Keep only the current practice set indexed between searches and page changes.
+let practiceIndex;
 function browsableProblems() {
   if (route()[0] === 'contest') return isActive() ? problems : [];
+  if (practiceIndex?.setId === archiveSet) return practiceIndex.items;
   const set = catalog.sets.find(set => set.id === archiveSet);
   const items = set ? setProblems(set, catalog.problems) : catalog.problems;
   const linked = new Map();
@@ -174,7 +184,10 @@ function browsableProblems() {
       linked.set(challenge.id, challenge);
     }
   }
-  return [...numberChallenges(items, !set), ...linked.values()];
+  const indexed = [...numberChallenges(items, !set), ...linked.values()];
+  for (const problem of indexed) problem.searchText = problemSearchText(problem);
+  practiceIndex = { setId: archiveSet, items: indexed };
+  return indexed;
 }
 
 function selectedAttempt() {
@@ -324,14 +337,15 @@ function renderProblems() {
     return;
   }
   if (external) loadCodeforces();
-  const progress = external ? undefined : service.getProgress(inContest ? attempt?.id : undefined);
+  const accepted = inContest ? attempt?.accepted ?? {} : service.getPracticeAccepted();
   const options = external ? codeforces.problems : browsableProblems();
   const terms = search.replace(/#?(\d+)\s*[/.-]\s*([a-z]\d*)\b/g, '$1$2').split(/\s+/).filter(Boolean);
-  const visible = external ? options : options.filter(problem => {
-    const matchesFilter = filter === 'solved' ? Object.hasOwn(progress.accepted, problem.id)
+  const visible = external || (filter === 'all' && !terms.length) ? options : options.filter(problem => {
+    const matchesFilter = filter === 'solved' ? Object.hasOwn(accepted, problem.id)
       : filter === 'all' || problem.difficulty.toLowerCase() === filter;
-    const words = [problem.title, problem.letter, ...problem.tags].join(' ').toLowerCase();
-    return matchesFilter && terms.every(term => words.includes(term));
+    if (!matchesFilter || !terms.length) return matchesFilter;
+    const words = problem.searchText ?? problemSearchText(problem);
+    return terms.every(term => words.includes(term));
   });
   const total = external ? codeforces.total : visible.length;
   const lastPage = Math.max(0, Math.ceil(total / problemsPerPage) - 1);
@@ -343,7 +357,7 @@ function renderProblems() {
   find('#problem-points-heading').textContent = external ? 'Rating' : 'Points';
 
   find('#problem-rows').innerHTML = page.map(problem => {
-    const solved = progress?.accepted[problem.id];
+    const solved = accepted[problem.id];
     const href = problem.codeforces ? `#codeforces/${problem.contestId}/${problem.index}`
       : (inContest ? '#contest-solve/' : '#solve/') + encodeURIComponent(problem.id);
     const tags = problem.codeforces ? [problem.letter, ...(!external ? ['Codeforces'] : []), ...problem.tags] : problem.tags;
@@ -438,7 +452,7 @@ function renderStandings() {
   const tableRanks = usingEventBoard ? currentBoard(selected?.id) : ranks;
   find('#leaderboard-rows').setAttribute('aria-busy', String(tableRanks.status === 'loading'));
   find('#rank-preview').setAttribute('aria-busy', String((view === 'contest' ? featuredRanks : ranks).status === 'loading'));
-  updateDashboard({ ranks, featuredRanks, tableRanks, contestProblems: view === 'contest' });
+  updateDashboard({ ranks, featuredRanks, tableRanks });
 }
 
 function setStandings(eventId, rows) {
@@ -601,7 +615,7 @@ async function renderRoute(focus = false) {
     else link.removeAttribute('aria-current');
   }
 
-  updateDashboard({ view: nav });
+  updateDashboard({ view: nav, sidebarBoard: problemView.hidden ? undefined : inContest ? 'contest' : 'practice' });
   if (view === 'arena') renderPracticeProgress();
   if (!problemView.hidden) renderProblems();
   if (!isSolve) void refreshStandings();
@@ -677,14 +691,14 @@ async function renderRoute(focus = false) {
 function refreshSession() {
   const active = Boolean(isActive());
   const now = service.now();
+  updateClock(now, active ? Math.max(0, Math.ceil((attempt.endsAt - now) / 1000)) : undefined);
   updateDashboard({
     active,
     selecting,
     signedIn: Boolean(user),
     hasResult: !active && Boolean(selectedAttempt() || (!contest && attempt)),
     phase: eventPhase(contest),
-    remaining: active ? Math.max(0, Math.ceil((attempt.endsAt - now) / 1000)) : undefined,
-    now
+    today: new Date(now).setHours(0, 0, 0, 0)
   });
   if (active) activeWorkspace?.updateSwitchUsage(attempt);
 }
@@ -701,10 +715,13 @@ function openDialog(type, heading, body, buttons) {
 }
 
 const dismiss = '<button class="button secondary" data-action="dismiss">Close</button>';
-const ruleText = () => `<p>${contest.problemCount ?? problems.length} challenges · Up to ${contest.durationMinutes} minutes per attempt.</p>
-  ${contest.startsAt ? '<p>Contest window ' + html(dateRange(contest)) + '. Attempts close when the event ends.</p>' : ''}
-  ${contest.tabSwitchRule === false ? '<p>Tab switches are allowed during this event.</p>'
-    : '<p>The first two times you switch away from the contest tab, you’ll receive a warning. The third switch automatically submits the contest and saves your drafts.</p>'}`;
+function ruleText() {
+  const count = contest.problemCount ?? problems.length;
+  return `<p>${count} ${count === 1 ? 'challenge' : 'challenges'} · Up to ${contest.durationMinutes} minutes per attempt.</p>
+    ${contestWindow(contest)}
+    ${contest.tabSwitchRule === false ? '<p>Tab switches are allowed during this event.</p>'
+      : '<p>The first two times you switch away from the contest tab, you’ll receive a warning. The third switch automatically submits the contest and saves your drafts.</p>'}`;
+}
 
 function showPendingDialog() {
   if (document.hidden) return;
@@ -821,7 +838,7 @@ function tick() {
   if (previousPhase !== phase || service.now() >= nextBattleChange) renderBattleSchedule();
   previousPhase = phase;
   refreshSession();
-  if (timer && !isActive() && !catalog.events.some(event => event.startsAt != null && eventPhase(event) !== 'Ended')) {
+  if (timer && !isActive() && nextBattleChange === Infinity) {
     clearInterval(timer);
     timer = undefined;
   }
@@ -829,7 +846,7 @@ function tick() {
 
 function startTimer() {
   clearInterval(timer);
-  timer = isActive() || catalog.events.some(event => event.startsAt != null && eventPhase(event) !== 'Ended')
+  timer = isActive() || nextBattleChange !== Infinity
     ? setInterval(tick, 1000) : undefined;
   tick();
 }
@@ -1177,10 +1194,19 @@ window.addEventListener('pageshow', event => {
     tick();
   }
 });
-window.addEventListener('hashchange', () => {
-  archiveSet = new URLSearchParams(window.location.search).get('practice') ?? '';
+// History entries with different query strings can change views without a hashchange.
+let renderedHash;
+function handleNavigation() {
+  renderedHash = window.location.hash;
+  const params = new URLSearchParams(window.location.search);
+  archiveSet = params.get('practice') ?? '';
+  standingsEventId = params.get('standings');
   syncPracticePicker();
   void renderRoute(true);
+}
+window.addEventListener('popstate', handleNavigation);
+window.addEventListener('hashchange', () => {
+  if (window.location.hash !== renderedHash) handleNavigation();
 });
 
 async function selectPublishedEvent(nextId) {
@@ -1246,6 +1272,7 @@ async function initialize() {
   ]);
   if (catalogRequest.status === 'fulfilled') {
     catalog = catalogRequest.value;
+    practiceIndex = undefined;
     catalogStatus = 'ready';
   } else {
     catalogStatus = 'error';

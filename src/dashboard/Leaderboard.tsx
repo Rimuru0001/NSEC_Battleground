@@ -27,8 +27,8 @@ function usePositions(eventId: string | undefined, rows: Rank[]) {
       }
     }
     previous.current = { eventId, ranks };
-    setMovement(shifts);
-  }, [eventId, rows]);
+    setMovement(previous => shifts.size || previous.size ? shifts : previous);
+  }, [eventId, keys]);
 
   return rows.map((person, index) => ({ person, key: keys[index], rank: index + 1, moved: movement.get(keys[index]) ?? 0 }));
 }
@@ -93,15 +93,15 @@ function StandingsTable({ ranks, event }: { ranks: Rankings; event: boolean }) {
   </tr>);
 }
 
-type LeaderboardProps = Pick<DashboardState, 'ranks' | 'featuredRanks' | 'tableRanks' | 'contestProblems'> & {
-  eventBoard: boolean;
-};
+type LeaderboardProps = Pick<DashboardState, 'ranks' | 'featuredRanks' | 'tableRanks' | 'view' | 'sidebarBoard'>;
 
-export const Leaderboard = memo(function Leaderboard({ ranks, featuredRanks, tableRanks, contestProblems, eventBoard }: LeaderboardProps) {
+export const Leaderboard = memo(function Leaderboard({ ranks, featuredRanks, tableRanks, view, sidebarBoard }: LeaderboardProps) {
   const [mode, setMode] = useState('practice');
   const event = mode === 'event';
-  const sidebar = document.querySelector('#rank-preview');
-  const table = document.querySelector('#leaderboard-rows');
+  const eventBoard = view === 'event-leaderboard';
+  const contestProblems = sidebarBoard === 'contest';
+  const sidebar = sidebarBoard && document.querySelector('#rank-preview');
+  const table = (eventBoard || view === 'leaderboard') && document.querySelector('#leaderboard-rows');
   return <>
     <section className="season-standings" aria-labelledby="season-standings-heading">
       <CardHeading id="season-standings-heading" title="Leaderboard">

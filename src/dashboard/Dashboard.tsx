@@ -159,7 +159,7 @@ function Streak({ activity }: { activity: Activity }) {
 
 function Progress({ state }: { state: DashboardState }) {
   const { activeDays, solved } = state;
-  const now = new Date(state.now);
+  const now = new Date(state.today);
   const today = localDay(now);
   const activity = useMemo(() => warpath(now, activeDays,
     Object.values(solved).flatMap(({ acceptedAt }) => acceptedAt != null && Number.isFinite(acceptedAt) ? [acceptedAt] : [])),
@@ -220,7 +220,7 @@ export function Dashboard({ state }: { state: DashboardState }) {
         <aside className="dashboard-sidebar" aria-label="Progress and rankings">
           <Progress state={state} />
           <Leaderboard ranks={state.ranks} featuredRanks={state.featuredRanks} tableRanks={state.tableRanks}
-            contestProblems={state.contestProblems} eventBoard={state.view === 'event-leaderboard'} />
+            sidebarBoard={state.sidebarBoard} view={state.view} />
         </aside>
       </div>
       {state.status === 'ready' && <dl className="arena-stats">

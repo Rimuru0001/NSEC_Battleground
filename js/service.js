@@ -357,6 +357,7 @@ export function createArenaService(browserStorage, accountKey = '') {
       return { attempt: attempt?.id === attemptId ? progressFor(attempt) : null, judgment: result.judgment };
     },
 
+    getPracticeAccepted: () => practiceAccepted,
     setPracticeAccepted: accepted => { practiceAccepted = accepted ?? {}; },
     async refreshPracticeAccepted() {
       // A storage notification only signals a change. Fetch the verified credit

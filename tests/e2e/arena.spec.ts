@@ -119,6 +119,30 @@ test('students can run JavaScript samples, submit a contest solution, and see th
   await expect(page.locator('.results-stats')).toContainText('100 / 100');
 });
 
+test('a contest with no closing date counts down to opening and shows only its start in the join dialog', async ({ page }) => {
+  await arena(page);
+  await page.clock.install();
+  const upcoming = { ...event, startsAt: Date.now() + 60_000 };
+  await page.route('**/api/catalog', route => route.fulfill({ json: {
+    sets: [], events: [upcoming], problems: [problem], serverTime: Date.now()
+  } }));
+  await page.goto('/');
+  const timer = page.getByRole('timer');
+  await expect(timer).toContainText('Starts in');
+  const initial = await timer.innerText();
+  await page.clock.fastForward(5_000);
+  await expect(timer).not.toHaveText(initial);
+  await page.clock.fastForward(60_000);
+  await expect(timer).toHaveCount(0);
+  await page.getByRole('button', { name: 'Join Battle' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Enter Campus Open' });
+  await expect(dialog).toContainText('1 challenge · Up to 45 minutes per attempt.');
+  await expect(dialog).toContainText('Contest opens');
+  await expect(dialog).not.toContainText(/1970|1969|Attempts close/);
+  await dialog.getByRole('button', { name: 'Start Contest' }).click();
+  await expect(page.locator('#submit-code')).toBeVisible();
+});
+
 test('a practice acceptance updates the solved count without a page reload', async ({ page }) => {
   await arena(page, []);
   await page.route('**/api/runner', route => route.fulfill({ json: route.request().method() === 'GET'
@@ -133,7 +157,21 @@ test('a practice acceptance updates the solved count without a page reload', asy
   await expect(page.locator('#code-result')).toContainText('Accepted');
   await page.getByRole('link', { name: 'NSEC Battleground home' }).click();
   await expect(count).toHaveText('1 / 1');
+  await expect(page.locator('.monaco-frame')).toHaveCount(0);
   await expect(page.locator('#practice-preview-rows')).toContainText('Solved');
+});
+
+test('archive search keeps the difficulty and topic matches shown in the command palette', async ({ page }) => {
+  await arena(page);
+  await page.goto('/');
+  await expect(page.locator('#practice-preview-rows')).toContainText(problem.title);
+  await page.keyboard.press('ControlOrMeta+K');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox').fill('easy arrays');
+  await expect(palette.getByRole('option', { name: /Sum of numbers/ })).toBeVisible();
+  await palette.getByRole('option', { name: 'Search the Problem Archive' }).click();
+  await expect(page.locator('#problem-search')).toHaveValue('easy arrays');
+  await expect(page.locator('#problem-rows')).toContainText(problem.title);
 });
 
 test('command palette supports keyboard navigation and theme switching at phone width', async ({ page }) => {
@@ -253,6 +291,20 @@ test('rank changes arrive over a WebSocket and update the Live Wire', async ({ p
   await expect(first.locator('.rank-up')).toHaveAttribute('aria-label', 'Moved up 1');
   await expect(page.locator('#arena-wire')).toContainText('Grace Hopper leads with 200 pts');
   await expect(page.locator('.season-rank').first()).toContainText('Ada Example');
+});
+
+test('the full standings table only mounts while viewing the leaderboard', async ({ page }) => {
+  const players = Array.from({ length: 100 }, (_, i) => ({ ...rank, key: String(i), name: 'Player ' + i, personal: i === 99 }));
+  await arena(page, players);
+  await page.goto('/');
+  const rows = page.locator('#leaderboard-rows tr');
+  await expect(page.locator('.season-rank')).toHaveCount(6);
+  await expect(page.locator('.season-rank').last()).toContainText('Player 99');
+  await expect(rows).toHaveCount(0);
+  await page.getByRole('link', { name: 'Full Rankings' }).click();
+  await expect(rows).toHaveCount(players.length);
+  await page.goBack();
+  await expect(rows).toHaveCount(0);
 });
 
 test('leaderboard rows show the photo, name and smaller display name', async ({ page }) => {
@@ -423,6 +475,19 @@ test('practice and archived event rankings show their own scores and academic de
   await expect(rows.getByText('Ada Example')).toHaveCount(0);
   await page.reload();
   await expect(page.getByLabel('Contest', { exact: true })).toHaveValue(ended.id);
+
+  const tabs = page.getByRole('navigation', { name: 'Leaderboard type' });
+  await tabs.getByRole('link', { name: 'Practice' }).click();
+  await expect(rows).toContainText(rank.name);
+  await tabs.getByRole('link', { name: 'Events' }).click();
+  await page.getByLabel('Contest', { exact: true }).selectOption(event.id);
+  await expect(rows).toContainText('No participants yet');
+  await page.goBack();
+  await expect(rows).toContainText(rank.name);
+  await page.goBack();
+  await expect(page).toHaveURL(/standings=prior-cup#event-leaderboard$/);
+  await expect(page.getByLabel('Contest', { exact: true })).toHaveValue(ended.id);
+  await expect(rows).toContainText(other.name);
 });
 
 test('Codeforces opens its statement and samples in the arena, runs plain input and restores drafts', async ({ page }) => {
