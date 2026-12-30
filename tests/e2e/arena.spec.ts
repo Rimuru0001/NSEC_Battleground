@@ -30,7 +30,7 @@ interface Attempt {
   reason?: string;
 }
 
-async function arena(page: Page, standings: Rank[] = [rank, other], battle = event) {
+async function arena(page: Page, standings: Rank[] = [rank, other], battle = event, challenge = problem) {
   let attempt: Attempt | null = null;
   let dropDrafts = false;
   const judged: string[] = [];
@@ -42,7 +42,7 @@ async function arena(page: Page, standings: Rank[] = [rank, other], battle = eve
     const path = new URL(request.url()).pathname;
     const body = request.postDataJSON();
     const serverTime = Date.now();
-    if (path === '/api/catalog') return route.fulfill({ json: { sets: [], events: [battle], problems: [problem], serverTime } });
+    if (path === '/api/catalog') return route.fulfill({ json: { sets: [], events: [battle], problems: [challenge], serverTime } });
     if (path === '/api/auth/session') return route.fulfill({ json: { user: { name: 'Test Student', role: 'student' } } });
     if (path === '/api/runner') return route.fulfill({ json: { languages: ['javascript'] } });
     if (path === '/api/leaderboard') {
@@ -53,7 +53,7 @@ async function arena(page: Page, standings: Rank[] = [rank, other], battle = eve
       if (body?.action === 'start') {
         attempt = {
           id: 'sample-attempt', contestId: battle.id, event: { ...battle, name: battle.title }, startedAt: serverTime,
-          finishedAt: null, endsAt: serverTime + 45 * 60_000, version: 1, problems: [problem],
+          finishedAt: null, endsAt: serverTime + 45 * 60_000, version: 1, problems: [challenge],
           drafts: {}, draftVersions: {}, submissions: {}, accepted: {}, tabSwitches: 0
         };
       } else if (attempt && body) {
@@ -117,6 +117,19 @@ test('students can run JavaScript samples, submit a contest solution, and see th
   await page.getByRole('button', { name: 'Submit Contest' }).click();
   await expect(page.getByRole('heading', { name: 'Contest submitted' }).first()).toBeVisible();
   await expect(page.locator('.results-stats')).toContainText('100 / 100');
+});
+
+test('each JavaScript sample starts with fresh solution variables', async ({ page }) => {
+  await arena(page, [], event, { ...problem, samples: [...problem.samples, { args: [4, 6], expected: 10 }] });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Join Battle', exact: true }).click();
+  await page.getByRole('button', { name: 'Start Contest', exact: true }).click();
+  const editor = page.frameLocator('iframe[title="Code editor"]').locator('.monaco-editor');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.insertText('let calls = 0; function solve(a, b) { return a + b + calls++; }');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(page.locator('#code-result')).toContainText('2/2 tests passed');
 });
 
 test('a contest with no closing date counts down to opening and shows only its start in the join dialog', async ({ page }) => {

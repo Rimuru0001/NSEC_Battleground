@@ -34,6 +34,7 @@ export function createArenaService(browserStorage, accountKey = '') {
   const testPrefix = accountKey ? practiceKey + ':test:' : oldTestPrefix;
   const restoredKey = storageKey + ':restored';
   let memory = { practice: { drafts: {}, accepted: {} } };
+  let lastStored = null;
   let persistent = Boolean(browserStorage);
   let selected;
   let attempt;
@@ -105,6 +106,8 @@ export function createArenaService(browserStorage, accountKey = '') {
     if (persistent) {
       try {
         const saved = browserStorage.getItem(practiceKey);
+        // Reuse parsed drafts until this tab or another one changes storage.
+        if (saved === lastStored) return memory;
         if (saved) {
           const data = JSON.parse(saved);
           const practice = draftMap(data?.practice);
@@ -113,7 +116,8 @@ export function createArenaService(browserStorage, accountKey = '') {
           }
           if (!Array.isArray(practice.recentLinks)) practice.recentLinks = [];
           memory = { practice, preferredLanguage: data?.preferredLanguage };
-        }
+        } else memory = { practice: { drafts: {}, accepted: {} } };
+        lastStored = saved;
       } catch (error) {
         // Corrupt JSON can be replaced on the next save. Storage access failures
         // still fall back to the in-memory copy.
@@ -126,7 +130,11 @@ export function createArenaService(browserStorage, accountKey = '') {
   function write(data) {
     memory = data;
     if (persistent) {
-      try { browserStorage.setItem(practiceKey, JSON.stringify(data)); }
+      try {
+        const serialized = JSON.stringify(data);
+        browserStorage.setItem(practiceKey, serialized);
+        lastStored = serialized;
+      }
       catch { persistent = false; }
     }
   }
@@ -171,12 +179,16 @@ export function createArenaService(browserStorage, accountKey = '') {
     return localSet(restoredKey, '1');
   }
 
-  function progressFor(current) {
-    const progress = {
+  function copyAttempt(current) {
+    return {
       ...current, accepted: current.accepted ?? {}, finalGrades: current.finalGrades ?? {},
       drafts: { ...current.drafts }, draftLanguages: { ...current.draftLanguages },
       alternateDrafts: Object.fromEntries(Object.entries(current.alternateDrafts ?? {}).map(([id, drafts]) => [id, { ...drafts }]))
     };
+  }
+
+  function progressFor(current) {
+    const progress = copyAttempt(current);
     for (const draft of [...pending.values()].sort((a, b) => a.editVersion - b.editVersion)) {
       if (current.finishedAt !== null || draft.attemptId !== current.id || draftVersion(current, draft) >= draft.editVersion) continue;
       updateDraft(progress, draft, draft.editVersion >= (current.draftVersions?.[draft.problemId] ?? 0));
@@ -221,10 +233,24 @@ export function createArenaService(browserStorage, accountKey = '') {
 
   async function commit(action, input = {}, draft = null) {
     const eventId = selected;
+    const base = action === 'draft' ? attempt : null;
     const data = await requestJson('/api/student/attempt', {
-      method: 'POST', body: { eventId, attemptId: attempt?.id, action, ...input, ...(draft && { draft }) },
+      method: 'POST', body: { eventId, attemptId: attempt?.id, action, ...input, ...(draft && { draft }),
+        ...(base && { baseVersion: base.version }) },
       keepalive: action === 'switch' || action === 'finish' || action === 'draft'
     });
+    if (data.savedDraft) {
+      const { id, version, draftVersions } = data.savedDraft;
+      const { problemId, language, editVersion } = draft;
+      if (!base || id !== base.id || version !== base.version + 1 ||
+          draftVersions?.[problemId + ':' + language] !== editVersion) {
+        throw new Error('Could not confirm the draft save. Try again.');
+      }
+      // Reconstruct from the request's original snapshot, never from newer
+      // pending keystrokes or a different event selected during the request.
+      data.attempt = { ...copyAttempt(base), version, draftVersions };
+      updateDraft(data.attempt, draft, draftVersions[problemId] === editVersion);
+    }
     takeResponse(data, eventId);
     if (draft && data.attempt?.id === draft.attemptId &&
         (data.attempt.finishedAt !== null || draftVersion(data.attempt, draft) >= draft.editVersion)) {
@@ -259,7 +285,8 @@ export function createArenaService(browserStorage, accountKey = '') {
       if (!signedIn) return null;
       const params = new URLSearchParams();
       if (eventId) params.set('event', eventId);
-      if (eventId && Number.isSafeInteger(knownVersion)) params.set('knownVersion', knownVersion);
+      // An autosave can advance the service ahead of the dashboard timer.
+      if (eventId && Number.isSafeInteger(knownVersion) && attempt) params.set('knownVersion', attempt.version);
       const data = await requestJson('/api/student/attempt' + (params.size ? '?' + params : ''));
       if (selected !== eventId) return null;
       if (data.attempt && !eventId) selected = eventId = data.attempt.contestId;
@@ -269,7 +296,7 @@ export function createArenaService(browserStorage, accountKey = '') {
         restoreDrafts(attempt);
         if (attempt.finishedAt === null) void syncDrafts(attempt).catch(() => {});
       }
-      if (data.unchanged) return undefined;
+      if (data.unchanged && knownVersion === attempt?.version) return undefined;
       return selected === eventId && attempt ? progressFor(attempt) : null;
     },
 
@@ -316,6 +343,7 @@ export function createArenaService(browserStorage, accountKey = '') {
 
     setLanguagePreference(language) {
       const state = read();
+      if (state.preferredLanguage === language) return;
       state.preferredLanguage = language;
       write(state);
     },
@@ -404,7 +432,10 @@ export function createArenaService(browserStorage, accountKey = '') {
     },
     acknowledgeWarning: warning => commit('ack', { warning }),
     async finishContest(reason) {
-      if (reason === 'manual' && attempt?.finishedAt === null) await syncDrafts(attempt, latestDraft());
+      const current = attempt;
+      if (!current || current.finishedAt !== null) return current ? progressFor(current) : null;
+      if (reason === 'manual') await syncDrafts(current, latestDraft());
+      if (attempt?.id !== current.id) return null;
       return commit('finish', { reason }, latestDraft());
     },
 

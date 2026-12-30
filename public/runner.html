@@ -27,12 +27,12 @@ import json
 import math
 
 def _judge(source, inputs):
-    scope = {"__name__": "__main__"}
-    exec(source, scope)
-    solve = scope["solve"]
+    program = compile(source, "solution.py", "exec")
     results = []
     for args in json.loads(inputs):
-        value = solve(*args)
+        scope = {"__name__": "__main__"}
+        exec(program, scope)
+        value = scope["solve"](*args)
         if type(value) in (int, bool) or (type(value) is float and math.isfinite(value)):
             results.append(value)
         else:
@@ -48,9 +48,12 @@ _judge(_source, _inputs)
         }
         ready = true;
         reply({ ready: true });
-        const solve = new Function('"use strict";\n' + data.source + '\n;return solve;')();
+        // Compile once, then give each sample fresh solution variables just
+        // like the separate processes used by the scoring judge.
+        const createSolve = new Function('"use strict";\n' + data.source + '\n;return solve;');
         const outputs = [];
         for (const args of data.inputs) {
+          const solve = createSolve();
           const output = solve(...args);
           outputs.push(typeof output === 'number' || typeof output === 'boolean' ? stringify(output) : 'Invalid return value');
         }
